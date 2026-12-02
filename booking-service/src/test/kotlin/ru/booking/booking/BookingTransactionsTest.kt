@@ -14,6 +14,8 @@ import ru.booking.booking.history.BookingEvent
 import ru.booking.booking.history.BookingOutbox
 import ru.booking.booking.history.BookingStatus
 import ru.booking.booking.room.BookingRoomRepository
+import ru.booking.contract.users.v1.Actor
+import ru.booking.contract.users.v1.UserRole
 import ru.booking.shared.ConflictException
 import ru.booking.shared.NotFoundException
 import ru.booking.shared.ValidationException
@@ -96,9 +98,10 @@ class BookingTransactionsTest {
     @Test
     fun `cancels an existing booking and records cancellation once`() {
         `when`(bookings.delete(7)).thenReturn(saved, null)
+        val admin = Actor.newBuilder().setId(1).setRole(UserRole.ADMIN).build()
 
-        transactions.cancel(7)
-        assertThrows(NotFoundException::class.java) { transactions.cancel(7) }
+        transactions.cancel(7, admin)
+        assertThrows(NotFoundException::class.java) { transactions.cancel(7, admin) }
         verify(outbox).add(BookingEvent(saved, BookingStatus.CANCELLED, clock.instant()))
     }
 }

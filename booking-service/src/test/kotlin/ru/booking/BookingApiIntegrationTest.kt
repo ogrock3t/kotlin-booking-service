@@ -2,6 +2,11 @@ package ru.booking
 
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.databind.node.ObjectNode
+import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts
+import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder
+import io.grpc.netty.shaded.io.netty.handler.ssl.ClientAuth
+import kotlinx.coroutines.delay
 import org.awaitility.Awaitility.await
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -34,11 +39,21 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import org.testcontainers.kafka.KafkaContainer
 import ru.booking.booking.BookingInput
+import ru.booking.booking.BookingRequest
 import ru.booking.booking.BookingTransactions
+import ru.booking.booking.request.BookingRequestTransactions
+import ru.booking.contract.users.v1.Actor
+import ru.booking.contract.users.v1.ResolveActorRequest
+import ru.booking.contract.users.v1.UserCatalogGrpcKt.UserCatalogCoroutineImplBase
 import ru.booking.room.RoomApplication
 import ru.booking.room.RoomGrpcServer
+import ru.booking.user.UserApplication
+import ru.booking.user.UserGrpcServer
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import java.time.LocalDateTime
+import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -56,11 +71,12 @@ class BookingApiIntegrationTest
         private val json: ObjectMapper,
         private val jdbc: JdbcTemplate,
         private val transactions: BookingTransactions,
+        private val requestTransactions: BookingRequestTransactions,
         private val transactionTemplate: TransactionTemplate,
     ) {
         @BeforeEach
         fun cleanBookings() {
-            jdbc.execute("TRUNCATE bookings, room_deletions")
+            jdbc.execute("TRUNCATE bookings, booking_requests, room_deletions")
         }
 
         @Test
@@ -81,6 +97,12 @@ class BookingApiIntegrationTest
                     "/api/bookings" to setOf("post"),
                     "/api/bookings/{id}" to setOf("get", "delete"),
                     "/api/bookings/history" to setOf("get"),
+                    "/api/users" to setOf("get", "post"),
+                    "/api/users/{id}" to setOf("get", "put", "delete"),
+                    "/api/users/{id}/api-key/rotate" to setOf("post"),
+                    "/api/booking-requests" to setOf("get", "post"),
+                    "/api/booking-requests/{id}" to setOf("get"),
+                    "/api/booking-requests/{id}/approve" to setOf("post"),
                 )
             assertEquals(operations.keys, paths.fieldNames().asSequence().toSet())
             operations.forEach { (path, methods) ->
@@ -89,6 +111,7 @@ class BookingApiIntegrationTest
 
             val createBooking = paths["/api/bookings"]["post"]
             assertTrue(createBooking["responses"].has("201"))
+            assertTrue(createBooking["security"][0].has("bookingApiKey"))
             assertTrue(createBooking["requestBody"]["content"].has("application/json"))
             val bookingProperties = document["components"]["schemas"]["BookingRequest"]["properties"]
             assertEquals("2030-01-02T10:00:00", bookingProperties["startTime"]["example"].asText())
@@ -203,7 +226,7 @@ class BookingApiIntegrationTest
             listOf(
                 valid.copy(endTime = valid.startTime),
                 valid.copy(startTime = valid.startTime.minusYears(1), endTime = valid.endTime.minusYears(1)),
-                valid.copy(bookedBy = " "),
+                valid.copy(title = " "),
                 valid.copy(roomId = -1),
                 valid.copy(startTime = valid.startTime.plusNanos(1)),
             ).forEach { assertEquals(HttpStatus.BAD_REQUEST, createBooking(it).statusCode) }
@@ -321,6 +344,196 @@ class BookingApiIntegrationTest
             }
         }
 
+        @Test
+        fun `participants request approval and admins approve exactly once`() {
+            val participant = createParticipant()
+            val other = createParticipant()
+            val slot = input(createRoom())
+            assertEquals(HttpStatus.UNAUTHORIZED, postRequest(slot, null).statusCode)
+            assertEquals(HttpStatus.UNAUTHORIZED, postRequest(slot, "invalid-api-key-0000000000000000000").statusCode)
+            assertEquals(
+                HttpStatus.FORBIDDEN,
+                request(HttpMethod.POST, "/api/bookings", bookingBody(slot), participant.key).statusCode,
+            )
+            assertEquals(HttpStatus.FORBIDDEN, postRequest(slot, ADMIN_KEY).statusCode)
+            val created = postRequest(slot, participant.key)
+            assertEquals(HttpStatus.CREATED, created.statusCode, created.body)
+            val requestId = body(created)["id"].asLong()
+            val path = "/api/booking-requests/$requestId"
+            assertEquals(path, created.headers.location?.path)
+            assertEquals("PENDING", body(created)["status"].asText())
+            assertEquals(participant.id, body(created)["userId"].asLong())
+            assertEquals(0, bookingCount())
+            assertEquals(0, body(get("/api/rooms/${slot.roomId}/bookings?date=2030-01-02")).size())
+            assertEquals(HttpStatus.FORBIDDEN, get(path, other.key).statusCode)
+            assertEquals(HttpStatus.FORBIDDEN, approve(requestId, participant.key).statusCode)
+            assertEquals(listOf(requestId), body(get("/api/booking-requests", participant.key))["content"].map { it["id"].asLong() })
+            assertEquals(0, body(get("/api/booking-requests", other.key))["content"].size())
+            assertEquals(1, body(get("/api/booking-requests", ADMIN_KEY))["content"].size())
+
+            val statuses = race({ approve(requestId).statusCode.value() }, { approve(requestId).statusCode.value() })
+            assertEquals(listOf(200, 200), statuses)
+            val approved = body(get(path, participant.key))
+            assertEquals("APPROVED", approved["status"].asText())
+            val bookingId = approved["bookingId"].asLong()
+            assertEquals(bookingId, body(approve(requestId))["bookingId"].asLong())
+            assertEquals(1, bookingCount())
+            val booking = body(get("/api/bookings/$bookingId"))
+            assertEquals(participant.id, booking["userId"].asLong())
+            assertEquals("Участник", booking["bookedBy"].asText())
+            assertEquals(participant.id, awaitHistory(bookingId, "CONFIRMED")["booking"]["userId"].asLong())
+
+            assertEquals(HttpStatus.FORBIDDEN, delete("/api/bookings/$bookingId", other.key).statusCode)
+            assertEquals(HttpStatus.NO_CONTENT, delete("/api/bookings/$bookingId", participant.key).statusCode)
+            assertEquals(bookingId, body(approve(requestId))["bookingId"].asLong())
+            awaitHistory(bookingId, "CANCELLED")
+        }
+
+        @Test
+        fun `direct bookings and approvals contend for the same slot and inactive users cannot be approved`() {
+            val participant = createParticipant()
+            val slot = input(createRoom())
+            val requestId = body(postRequest(slot, participant.key))["id"].asLong()
+            val statuses = race({ createBooking(slot).statusCode.value() }, { approve(requestId).statusCode.value() })
+            assertTrue(statuses == listOf(201, 409) || statuses == listOf(409, 200), "Statuses: $statuses")
+            assertEquals(1, bookingCount())
+
+            val anotherRequest = body(postRequest(input(createRoom()), participant.key))["id"].asLong()
+            assertEquals(HttpStatus.NO_CONTENT, delete("/api/users/${participant.id}").statusCode)
+            assertEquals(HttpStatus.NO_CONTENT, delete("/api/users/${participant.id}").statusCode)
+            assertEquals(HttpStatus.CONFLICT, approve(anotherRequest).statusCode)
+            assertEquals("PENDING", body(get("/api/booking-requests/$anotherRequest", ADMIN_KEY))["status"].asText())
+            assertEquals(HttpStatus.UNAUTHORIZED, get("/api/booking-requests", participant.key).statusCode)
+        }
+
+        @Test
+        fun `rolling back approval leaves the request pending and discards the booking and outbox event`() {
+            val participant = createParticipant()
+            val requestId = body(postRequest(input(createRoom()), participant.key))["id"].asLong()
+            val bookingId =
+                transactionTemplate.execute { status ->
+                    val approved = requestTransactions.approve(requestId, "Участник", 1)
+                    val bookingId = requireNotNull(approved.bookingId)
+                    assertEquals(1, pendingEvents(bookingId))
+                    status.setRollbackOnly()
+                    bookingId
+                }
+
+            assertEquals(0, bookingCount())
+            assertEquals(0, pendingEvents(requireNotNull(bookingId)))
+            assertEquals("PENDING", body(get("/api/booking-requests/$requestId", ADMIN_KEY))["status"].asText())
+        }
+
+        @Test
+        fun `profile API issues a key once and enforces normalized email uniqueness`() {
+            val email = "profile-${UUID.randomUUID()}@example.com"
+            val created = request(HttpMethod.POST, "/api/users", """{"name":" Участник ","email":" ${email.uppercase()} "}""")
+            assertEquals(HttpStatus.CREATED, created.statusCode, created.body)
+            assertEquals("no-store", created.headers.cacheControl)
+            val user = body(created)["user"]
+            val key = body(created)["apiKey"].asText()
+            val id = user["id"].asLong()
+            assertEquals(email, user["email"].asText())
+            assertEquals("Участник", user["name"].asText())
+            val profile = body(get("/api/users/$id", key))
+            assertEquals(user, profile)
+            assertEquals(HttpStatus.FORBIDDEN, get("/api/users", key).statusCode)
+            assertEquals(HttpStatus.CONFLICT, request(HttpMethod.POST, "/api/users", """{"name":"Другой","email":"$email"}""").statusCode)
+
+            val updated = request(HttpMethod.PUT, "/api/users/$id", """{"name":"Новое имя","email":"$email","version":1}""")
+            assertEquals(HttpStatus.OK, updated.statusCode, updated.body)
+            assertEquals("Новое имя", body(get("/api/users/$id", key))["name"].asText())
+            assertEquals(
+                HttpStatus.CONFLICT,
+                request(HttpMethod.PUT, "/api/users/$id", """{"name":"Устарело","email":"$email","version":1}""").statusCode,
+            )
+
+            val rotated = request(HttpMethod.POST, "/api/users/$id/api-key/rotate")
+            assertEquals(HttpStatus.OK, rotated.statusCode)
+            val newKey = body(rotated)["apiKey"].asText()
+            assertEquals(HttpStatus.UNAUTHORIZED, get("/api/users/$id", key).statusCode)
+            assertEquals(HttpStatus.OK, get("/api/users/$id", newKey).statusCode)
+        }
+
+        @Test
+        fun `user service outage and deadline leave protected writes unchanged`() {
+            val slot = input(createRoom())
+            val grpc = userContext.getBean(UserGrpcServer::class.java)
+            grpc.stop()
+            try {
+                assertEquals(HttpStatus.SERVICE_UNAVAILABLE, createBooking(slot).statusCode)
+                assertEquals(HttpStatus.OK, get("/api/rooms/${slot.roomId}/bookings?date=2030-01-02").statusCode)
+
+                val slowServer =
+                    NettyServerBuilder.forPort(grpc.port)
+                        .sslContext(
+                            GrpcSslContexts.forServer(tls.resolve("server.pem").toFile(), tls.resolve("server-key.pem").toFile())
+                                .trustManager(tls.resolve("ca.pem").toFile()).clientAuth(ClientAuth.REQUIRE).build(),
+                        )
+                        .addService(
+                            object : UserCatalogCoroutineImplBase() {
+                                override suspend fun resolveActor(request: ResolveActorRequest): Actor {
+                                    delay(5_000)
+                                    return Actor.getDefaultInstance()
+                                }
+                            },
+                        ).build().start()
+                try {
+                    await().atMost(Duration.ofSeconds(10)).untilAsserted {
+                        assertEquals(HttpStatus.GATEWAY_TIMEOUT, createBooking(slot).statusCode)
+                    }
+                } finally {
+                    slowServer.shutdownNow().awaitTermination(5, TimeUnit.SECONDS)
+                }
+                assertEquals(0, bookingCount())
+            } finally {
+                grpc.start()
+                await().atMost(Duration.ofSeconds(10)).untilAsserted {
+                    assertEquals(HttpStatus.OK, get("/api/users", ADMIN_KEY).statusCode)
+                }
+            }
+        }
+
+        @Test
+        fun `legacy booking events without a user ID reach history`() {
+            val roomId = createRoom()
+            val bookingId =
+                transactionTemplate.execute {
+                    val legacy = transactions.create(input(roomId))
+                    val payload =
+                        jdbc.queryForObject(
+                            "SELECT payload FROM booking_outbox WHERE booking_id = ?",
+                            String::class.java,
+                            legacy.id,
+                        )
+                    val event = json.readTree(payload)
+                    (event["booking"] as ObjectNode).remove("userId")
+                    jdbc.update("UPDATE booking_outbox SET payload = ? WHERE booking_id = ?", event.toString(), legacy.id)
+                    legacy.id
+                }!!
+            assertTrue(body(get("/api/bookings/$bookingId"))["userId"].isNull)
+            assertTrue(awaitHistory(bookingId, "CONFIRMED")["booking"]["userId"].isNull)
+            assertEquals(HttpStatus.NO_CONTENT, delete("/api/bookings/$bookingId").statusCode)
+        }
+
+        private data class Participant(val id: Long, val key: String)
+
+        private fun createParticipant(): Participant {
+            val response = request(HttpMethod.POST, "/api/users", """{"name":"Участник","email":"${UUID.randomUUID()}@example.com"}""")
+            assertEquals(HttpStatus.CREATED, response.statusCode, response.body)
+            return body(response).let { Participant(it["user"]["id"].asLong(), it["apiKey"].asText()) }
+        }
+
+        private fun postRequest(
+            input: BookingInput,
+            apiKey: String?,
+        ) = request(HttpMethod.POST, "/api/booking-requests", bookingBody(input), apiKey)
+
+        private fun approve(
+            id: Long,
+            apiKey: String = ADMIN_KEY,
+        ) = request(HttpMethod.POST, "/api/booking-requests/$id/approve", apiKey = apiKey)
+
         private fun pendingEvents(bookingId: Long): Int? =
             jdbc.queryForObject("SELECT count(*) FROM booking_outbox WHERE booking_id = ?", Int::class.java, bookingId)
 
@@ -378,26 +591,40 @@ class BookingApiIntegrationTest
                 LocalDateTime.parse("2030-01-02T11:00:00"),
             )
 
-        private fun createBooking(input: BookingInput) = request(HttpMethod.POST, "/api/bookings", json.writeValueAsString(input))
+        private fun createBooking(input: BookingInput) = request(HttpMethod.POST, "/api/bookings", bookingBody(input))
+
+        private fun bookingBody(input: BookingInput): String =
+            json.writeValueAsString(BookingRequest(input.roomId, input.title, input.startTime, input.endTime))
 
         private fun bookingCount(): Int? = jdbc.queryForObject("SELECT count(*) FROM bookings", Int::class.java)
 
-        private fun get(path: String): ResponseEntity<String> = http.getForEntity(path, String::class.java)
+        private fun get(
+            path: String,
+            apiKey: String? = null,
+        ): ResponseEntity<String> = request(HttpMethod.GET, path, apiKey = apiKey)
 
-        private fun delete(path: String) = http.exchange(path, HttpMethod.DELETE, HttpEntity.EMPTY, String::class.java)
+        private fun delete(
+            path: String,
+            apiKey: String = ADMIN_KEY,
+        ) = request(HttpMethod.DELETE, path, apiKey = apiKey)
 
         private fun request(
             method: HttpMethod,
             path: String,
-            body: String,
+            body: String? = null,
+            apiKey: String? = ADMIN_KEY,
         ): ResponseEntity<String> {
-            val headers = HttpHeaders().apply { contentType = MediaType.APPLICATION_JSON }
+            val headers = HttpHeaders()
+            if (body != null) headers.contentType = MediaType.APPLICATION_JSON
+            if (apiKey != null) headers.setBearerAuth(apiKey)
             return http.exchange(path, method, HttpEntity(body, headers), String::class.java)
         }
 
         private fun body(response: ResponseEntity<String>): JsonNode = json.readTree(response.body)
 
         companion object {
+            private const val ADMIN_KEY = "test-admin-8c4432fa-80fb-44f7-9c9a-b04c66ded771"
+
             @Container
             @JvmField
             val bookingDb = PostgreSQLContainer<Nothing>("postgres:17-alpine")
@@ -408,13 +635,22 @@ class BookingApiIntegrationTest
 
             @Container
             @JvmField
+            val userDb = PostgreSQLContainer<Nothing>("postgres:17-alpine")
+
+            @Container
+            @JvmField
             val kafka = KafkaContainer("apache/kafka:3.9.2")
 
             private lateinit var roomContext: ConfigurableApplicationContext
+            private lateinit var userContext: ConfigurableApplicationContext
+            private lateinit var tls: Path
 
             @DynamicPropertySource
             @JvmStatic
             fun services(registry: DynamicPropertyRegistry) {
+                tls = Files.createTempDirectory("booking-integration-tls").resolve("certificates")
+                val script = Path.of("../docker/prepare-user-security.sh").toAbsolutePath().normalize()
+                check(ProcessBuilder("sh", script.toString(), tls.toString()).inheritIO().start().waitFor() == 0)
                 roomContext =
                     SpringApplicationBuilder(RoomApplication::class.java)
                         .properties("spring.config.name=room-application")
@@ -425,17 +661,38 @@ class BookingApiIntegrationTest
                             "--spring.autoconfigure.exclude=${R2dbcAutoConfiguration::class.java.name}",
                             "--app.grpc.port=0",
                         )
+                userContext =
+                    SpringApplicationBuilder(UserApplication::class.java)
+                        .properties("spring.config.name=user-application")
+                        .run(
+                            "--spring.datasource.url=${userDb.jdbcUrl}",
+                            "--spring.datasource.username=${userDb.username}",
+                            "--spring.datasource.password=${userDb.password}",
+                            "--spring.autoconfigure.exclude=${R2dbcAutoConfiguration::class.java.name}",
+                            "--app.user.grpc-port=0",
+                            "--app.user.tls.ca-file=$tls/ca.pem",
+                            "--app.user.tls.certificate-file=$tls/server.pem",
+                            "--app.user.tls.private-key-file=$tls/server-key.pem",
+                            "--app.user.pepper-file=$tls/pepper",
+                            "--app.user.bootstrap.api-key=$ADMIN_KEY",
+                        )
                 registry.add("spring.datasource.url", bookingDb::getJdbcUrl)
                 registry.add("spring.datasource.username", bookingDb::getUsername)
                 registry.add("spring.datasource.password", bookingDb::getPassword)
                 registry.add("spring.kafka.bootstrap-servers", kafka::getBootstrapServers)
                 registry.add("app.rooms.port") { roomContext.getBean(RoomGrpcServer::class.java).port }
+                registry.add("app.users.port") { userContext.getBean(UserGrpcServer::class.java).port }
+                registry.add("app.users.tls.ca-file") { "$tls/ca.pem" }
+                registry.add("app.users.tls.certificate-file") { "$tls/booking.pem" }
+                registry.add("app.users.tls.private-key-file") { "$tls/booking-key.pem" }
             }
 
             @AfterAll
             @JvmStatic
-            fun closeRoomContext() {
+            fun closeServiceContexts() {
                 if (::roomContext.isInitialized) roomContext.close()
+                if (::userContext.isInitialized) userContext.close()
+                if (::tls.isInitialized) tls.parent.toFile().deleteRecursively()
             }
         }
     }

@@ -1,6 +1,6 @@
 # Сервис бронирования аудиторий и переговорок
 
-Backend лабораторной № 2 на Kotlin и Spring Boot. Через REST API можно управлять помещениями, бронировать их, смотреть расписание на дату, отменять брони и читать историю. Каталог и бронирования работают в отдельных сервисах и базах PostgreSQL. Сервисы общаются по gRPC, а история обновляется из событий Kafka.
+Backend на Kotlin и Spring Boot. Участники подают заявки на бронирование, админы одобряют их или бронируют аудитории напрямую. Помещения, профили и бронирования хранятся в отдельных базах PostgreSQL. Сервисы общаются по gRPC, а история обновляется из событий Kafka.
 
 - [Запуск](#запуск)
 - [Микросервисы](#микросервисы)
@@ -11,41 +11,50 @@ Backend лабораторной № 2 на Kotlin и Spring Boot. Через RE
 
 ## Запуск
 
-Нужны `make` и запущенный Docker с Docker Compose. Выполни из корня проекта:
+Нужны `make`, OpenSSL и запущенный Docker с Docker Compose. Для первого запуска операций с правами сгенерируй персональный ключ командой `openssl rand -hex 32` и запиши его в `USER_ADMIN_API_KEY` в локальном `.env`. Запусти backend из корня проекта.
 
 ```bash
 make run
 ```
 
-Команда собирает образы обоих приложений, запускает PostgreSQL и Kafka и ждёт готовности контейнеров. При первом запуске PostgreSQL создаёт базы `rooms` и `booking` и отдельную роль для каждого приложения. Flyway применяет миграции при запуске сервисов. `make down` останавливает backend с сохранением данных PostgreSQL и Kafka.
+Команда подготавливает локальные mTLS-сертификаты и секрет для HMAC, собирает образы трёх приложений и ждёт готовности контейнеров. Flyway применяет миграции при запуске сервисов. `users-db-init` создаёт базу `users` с собственной ролью как на чистой установке, так и при обновлении существующего тома. `make down` сохраняет данные PostgreSQL, Kafka и материалы в `USER_SECURITY_DIR`.
 
 - Swagger UI для ручной проверки запросов. [Открыть Swagger UI](http://localhost:8080/swagger-ui/index.html)
 - Спецификация OpenAPI в JSON. [Открыть спецификацию](http://localhost:8080/v3/api-docs)
 - Корневой адрес REST API при настройках по умолчанию. [Получить список помещений](http://localhost:8080/api/rooms)
 
-В Swagger выбери операцию, нажми **Try it out**, заполни параметры и нажми **Execute**. Чтобы пройти весь сценарий, создай помещение через `POST /api/rooms`, подставь полученный `id` в `roomId` при вызове `POST /api/bookings`, затем открой расписание или историю. После отмены брони через `DELETE /api/bookings/{id}` история покажет статус `CANCELLED`, когда обработчик получит событие Kafka.
+1. Открой Swagger UI, нажми **Authorize** и вставь ключ админа. Создай аудиторию через `POST /api/rooms`, а участника через `POST /api/users`. Сохрани `apiKey` из ответа и передай его участнику.
+2. С ключом участника вызови `POST /api/booking-requests`, указав `roomId` созданной аудитории и время. Ответ содержит ID заявки.
+3. С ключом админа вызови `POST /api/booking-requests/{id}/approve` и открой расписание. Бронь появится на имя участника. Для прямого бронирования на имя админа используй `POST /api/bookings`.
+
+Ключ админа читается при создании первого админа. Если `USER_ADMIN_API_KEY` пуст или настроенный email уже принадлежит участнику, `user-service` пишет предупреждение и запускается. Для смены ключа действующего админа укажи его email в `USER_ADMIN_EMAIL`, новый ключ в `USER_ADMIN_API_KEY` и запусти `user-service` с `USER_ADMIN_ROTATE_KEY=true`. После успешной ротации верни флаг в `false`.
 
 ## Микросервисы
 
 | Компонент | За что отвечает | Интерфейсы и данные |
 | --- | --- | --- |
-| `booking-service` | Принимает все REST-запросы. Проверяет доступность помещения и пересечения по времени, хранит действующие брони, строит расписание, координирует удаление помещений и ведёт историю | REST и Swagger на порту контейнера `8080`, исходящие gRPC-вызовы к `room-service`, база `booking`, публикация и потребление событий Kafka |
+| `booking-service` | Принимает все REST-запросы. Проверяет права, управляет заявками и бронями, строит расписание, координирует удаление помещений и ведёт историю | REST и Swagger на порту контейнера `8080`, gRPC-клиенты каталогов помещений и пользователей, база `booking`, Kafka |
 | `room-service` | Владеет каталогом помещений. Возвращает список и карточку помещения, создаёт, обновляет и удаляет записи каталога | Внутренний gRPC на `room-service:9090`, база `rooms` |
-| `contracts` | Содержит исходный Protobuf-контракт и общие Kotlin-типы. Gradle генерирует gRPC-клиент и серверные интерфейсы при сборке | Библиотека Gradle без отдельного процесса и контейнера. [Контракт RoomCatalog](contracts/src/main/proto/rooms.proto) |
+| `user-service` | Владеет профилями, ролями и хешами API-ключей. Подтверждает личность для защищённых запросов | Внутренний gRPC с mTLS на `user-service:9091`, база `users` |
+| `contracts` | Содержит исходные Protobuf-контракты и общие Kotlin-типы. Gradle генерирует gRPC-клиенты и серверные интерфейсы при сборке | Библиотека Gradle. [Контракт RoomCatalog](contracts/src/main/proto/rooms.proto), [контракт UserCatalog](contracts/src/main/proto/users.proto) |
 
 ```mermaid
 flowchart LR
     Client["Клиент / Swagger UI"] -->|REST| Booking["booking-service"]
     Booking -->|gRPC| Rooms["room-service"]
+    Booking -->|gRPC с mTLS| Users["user-service"]
     Booking --> BookingDb[("PostgreSQL · booking")]
     Rooms --> RoomsDb[("PostgreSQL · rooms")]
+    Users --> UsersDb[("PostgreSQL · users")]
     Booking -->|События подтверждения и отмены| Kafka["Kafka"]
     Kafka -->|Обновление истории| Booking
 ```
 
 ### Внутренний gRPC
 
-Все RPC входят в сервис `booking.rooms.v1.RoomCatalog`. `RoomData` содержит `name`, `capacity` и `description`. `RoomDetails` содержит `id` и вложенный `RoomData`.
+#### RoomCatalog
+
+Операции с помещениями входят в `booking.rooms.v1.RoomCatalog`. `RoomData` содержит `name`, `capacity` и `description`. `RoomDetails` содержит `id` и вложенный `RoomData`.
 
 | RPC | Запрос | Ответ |
 | --- | --- | --- |
@@ -55,13 +64,31 @@ flowchart LR
 | `UpdateRoom` | `UpdateRoomRequest` с `id` и `data` | Обновлённый `RoomDetails` |
 | `DeleteRoom` | `RoomId` с `id` | Пустое сообщение. Повторное удаление того же ID успешно |
 
-По умолчанию дедлайн одной попытки равен 1000 мс. При `UNAVAILABLE` или `DEADLINE_EXCEEDED` клиент делает одну повторную попытку для `ListRooms`, `GetRoom` и идемпотентного `DeleteRoom`.
+При `UNAVAILABLE` или `DEADLINE_EXCEEDED` клиент делает одну повторную попытку для `ListRooms`, `GetRoom` и идемпотентного `DeleteRoom`.
+
+#### UserCatalog
+
+`booking.users.v1.UserCatalog` работает внутри сети Compose. `user-service` принимает вызовы каталога от сертификата `booking-service`, а сертификат `user-health` даёт доступ к стандартному `grpc.health.v1.Health`. Readiness возвращает `SERVING` после успешного обращения к PostgreSQL. Внешние клиенты обращаются к `booking-service` по REST. [Protobuf-контракт UserCatalog](contracts/src/main/proto/users.proto)
+
+| RPC | Запрос | Ответ |
+| --- | --- | --- |
+| `ResolveActor` | `ResolveActorRequest` с API-ключом | `Actor` с `id`, `name` и `role` активного пользователя. Неверный ключ или неактивный владелец дают `UNAUTHENTICATED` |
+| `GetUser` | `UserId` с `id` | `UserProfile` с текущим состоянием профиля |
+| `ListUsers` | `ListUsersRequest` с номером страницы или курсором `after_id` | `ListUsersResponse` со списком профилей и курсором следующей страницы |
+| `CreateUser` | `UserData` с `name`, `email` и необязательным `idempotency_key` | `CreatedUser` с профилем участника и его API-ключом |
+| `UpdateUser` | `UpdateUserRequest` с `id`, `data` и текущим `expected_version` | Обновлённый `UserProfile` |
+| `DeactivateUser` | `UserId` с `id` | Пустой ответ. Повторный вызов для деактивированного участника успешен |
+| `RotateUserKey` | `UserId` с `id` активного участника | `CreatedUser` с новым ключом. Предыдущий ключ перестаёт действовать |
+
+`booking-service` вызывает `ResolveActor` на каждом защищённом запросе. При одобрении он вызывает `GetUser` для проверки активности автора заявки и получения его имени. При `UNAVAILABLE` или `DEADLINE_EXCEEDED` клиент повторяет чтение, деактивацию и создание с ключом идемпотентности один раз. Дедлайны обоих каталогов по умолчанию равны 1000 мс, пауза перед повтором — 100 мс.
+
+`user-service` ограничивает SQL-транзакцию меньшим из оставшегося дедлайна RPC и `USER_DB_BUDGET_MS`. При отмене RPC сервис отправляет PostgreSQL сигнал отмены и проверяет дедлайн непосредственно перед commit. Если результат commit неизвестен из-за разрыва связи, запрос создания можно повторить с тем же ключом идемпотентности. [Тайм-ауты PostgreSQL 17](https://www.postgresql.org/docs/17/runtime-config-client.html)
 
 ### Бронирование, Kafka и удаление помещений
 
-1. При создании брони `booking-service` проверяет входные поля и ищет помещение по gRPC. Затем берёт транзакционную блокировку по ID помещения в базе `booking`, проверяет пересечения и записывает бронь.
-2. Создание и отмена сохраняют событие в `booking_outbox` через JDBC в той же транзакции, что и изменение брони. Фоновая корутина читает ожидающие события через R2DBC как `Flow`, порциями до 32 записей по возрастанию ID. Она отправляет их в `booking-events-v1` с ID брони в качестве ключа и удаляет каждую запись через R2DBC после подтверждения Kafka. При недоступности Kafka события остаются в БД и отправляются позже.
-3. Kafka-обработчик из группы `booking-history-v1` обновляет `booking_history`. Повторная доставка безопасна, а опоздавшее подтверждение не меняет статус `CANCELLED`. Некорректный JSON события направляется в `booking-events-v1.DLT`.
+1. При прямом бронировании и при одобрении заявки `booking-service` проверяет входные данные и запрашивает помещение по gRPC. Затем берёт транзакционную блокировку по ID помещения в базе `booking`, проверяет пересечения и записывает бронь. При одобрении в этой же транзакции он помечает заявку как `APPROVED`.
+2. Создание и отмена сохраняют событие в `booking_outbox` через JDBC в той же транзакции, что и изменение брони. Фоновая корутина читает записи через R2DBC как `Flow` по возрастанию ID. Размер порции задаёт `BOOKING_OUTBOX_BATCH_SIZE`. Она отправляет записи в Kafka с ID брони в качестве ключа и удаляет каждую запись через R2DBC после подтверждения Kafka.
+3. Kafka-обработчик обновляет `booking_history`. По умолчанию он читает топик `booking-events-v1` в группе `booking-history-v1`. Повторная доставка безопасна, а опоздавшее подтверждение не меняет статус `CANCELLED`. Некорректный JSON направляется в топик событий с суффиксом `.DLT`.
 4. Удаление помещения использует ту же блокировку, что и создание брони. Если у помещения есть записи в `bookings`, API возвращает `409`. Иначе сервис сначала сохраняет отметку в `room_deletions`, затем удаляет помещение по gRPC. При сбое после записи отметки фоновая корутина завершает удаление после восстановления связи.
 
 При остановке REST и gRPC дают активным запросам время завершиться. Фоновые задачи заканчивают текущую работу в пределах окна остановки, а незавершённая публикация или обработка продолжается из PostgreSQL либо Kafka после перезапуска.
@@ -115,8 +142,8 @@ flowchart LR
 | --- | --- | --- | --- |
 | `GET /api/rooms/{id}/bookings` | `id` помещения в пути и обязательный query-параметр `date` в формате `YYYY-MM-DD` | `200` и массив [Booking](#booking). Возвращает брони, пересекающие выбранный день, в порядке `startTime`, затем `id`. Свободный день возвращает `[]` | `400`, `404` при отсутствии помещения, `500`, `502`, `503`, `504` |
 | `GET /api/bookings/{id}` | `id` брони в пути | `200` и [Booking](#booking) | `400`, `404` для отсутствующей или отменённой брони, `500` |
-| `POST /api/bookings` | JSON [BookingRequest](#bookingrequest) | `201`, [Booking](#booking), `Location: /api/bookings/{id}` | `400`, `404` при отсутствии помещения, `409` при пересечении, `415`, `500`, `502`, `503`, `504` |
-| `DELETE /api/bookings/{id}` | `id` брони в пути | `204` без тела. Отменённая бронь исчезает из расписания, а её статус в истории обновляется через Kafka | `400`, `404` для отсутствующей или уже отменённой брони, `500` |
+| `POST /api/bookings` | Ключ админа и JSON [BookingRequest](#bookingrequest) | `201`, [Booking](#booking) на имя админа, `Location: /api/bookings/{id}` | `400`, `401`, `403`, `404` при отсутствии помещения, `409` при пересечении, `415`, `500`, `502`, `503`, `504` |
+| `DELETE /api/bookings/{id}` | Ключ владельца брони или админа и `id` брони в пути | `204` без тела. Отменённая бронь исчезает из расписания, её статус в истории обновляется через Kafka | `400`, `401`, `403`, `404` для отсутствующей или уже отменённой брони, `500`, `502`, `503`, `504` |
 | `GET /api/bookings/history` | Необязательный query-параметр `page`, целое число от `0`. По умолчанию `0` | `200` и [BookingHistoryPage](#bookinghistorypage) | `400` при некорректном номере страницы, `500` |
 
 Пример запроса расписания — `GET /api/rooms/1/bookings?date=2030-01-02`. Бронь, продолжающаяся после полуночи, попадёт в расписание обоих дней. Если бронь заканчивается ровно в полночь, следующий день её не включает. Соседние брони с общей границей по времени разрешены.
@@ -128,7 +155,6 @@ flowchart LR
 | Поле | Тип | Правило |
 | --- | --- | --- |
 | `roomId` | Целое 64-битное число | Положительный ID существующего помещения |
-| `bookedBy` | Строка | Имя бронирующего до 100 символов. Пустые и пробельные строки отклоняются |
 | `title` | Строка | Название встречи до 200 символов. Пустые и пробельные строки отклоняются |
 | `startTime` | Строка с локальной датой и временем | Начало брони, которое не может быть раньше текущего времени приложения |
 | `endTime` | Строка с локальной датой и временем | Окончание строго позже начала |
@@ -138,7 +164,6 @@ flowchart LR
 ```json
 {
   "roomId": 1,
-  "bookedBy": "Алексей",
   "title": "Семинар",
   "startTime": "2030-01-02T10:00:00",
   "endTime": "2030-01-02T11:00:00"
@@ -147,11 +172,12 @@ flowchart LR
 
 #### Booking
 
-Объект ответа содержит присвоенный базой `id` целого 64-битного типа и пять полей из `BookingRequest`.
+Ответ содержит `id`, поля `BookingRequest`, `userId` владельца и его имя в `bookedBy` на момент подтверждения. Для броней из прежней схемы `userId` равен `null`, а отменить их может админ. Клиенты передают ключ в `Authorization: Bearer <ключ>` и удаляют `bookedBy` из входного JSON.
 
 ```json
 {
   "id": 42,
+  "userId": 2,
   "roomId": 1,
   "bookedBy": "Алексей",
   "title": "Семинар",
@@ -166,9 +192,9 @@ flowchart LR
 
 | Поле | Тип | Значение |
 | --- | --- | --- |
-| `content` | Массив объектов | До 10 записей. Каждая содержит `booking` с полями [Booking](#booking), `status` со значением `CONFIRMED` или `CANCELLED` и `changedAt` с моментом смены статуса в UTC |
+| `content` | Массив объектов | До `size` записей. Каждая содержит `booking` с полями [Booking](#booking), `status` со значением `CONFIRMED` или `CANCELLED` и `changedAt` с моментом смены статуса в UTC |
 | `page` | Целое число | Номер возвращённой страницы, начиная с `0` |
-| `size` | Целое число | Максимальное число записей на страницу, всегда `10` |
+| `size` | Целое число | Максимальное число записей на страницу. По умолчанию `10`, настраивается через `BOOKING_HISTORY_PAGE_SIZE` |
 | `hasNext` | Логическое значение | Есть ли следующая страница |
 
 Страница за пределами истории возвращает `200`, `content: []` и `hasNext: false`.
@@ -179,6 +205,7 @@ flowchart LR
     {
       "booking": {
         "id": 42,
+        "userId": 2,
         "roomId": 1,
         "bookedBy": "Алексей",
         "title": "Семинар",
@@ -195,6 +222,63 @@ flowchart LR
 }
 ```
 
+### Пользователи
+
+Для этих маршрутов передавай `Authorization: Bearer <ключ>`. Создание и ротация возвращают персональный ключ активного участника. После деактивации профиль остаётся в справочнике, а его ключ перестаёт действовать.
+
+| Метод и путь | Что принимает | Что возвращает | Ошибки операции |
+| --- | --- | --- | --- |
+| `POST /api/users` | Ключ админа, JSON [UserBody](#userbody) и необязательный заголовок `Idempotency-Key` в формате UUID | `201`, объект с полями `user` и `apiKey`, заголовок `Location` с адресом профиля | `400`, `401`, `403`, `409` при занятом email или несовместимом повторе |
+| `GET /api/users/{id}` | Ключ админа или владельца и ID профиля | `200` и [UserResponse](#userresponse) | `400`, `401`, `403`, `404` |
+| `GET /api/users?page=0` или `GET /api/users?afterId=42` | Ключ админа и необязательный номер страницы либо курсор | `200`, страница профилей по возрастанию ID, включая деактивированные | `400`, `401`, `403` |
+| `PUT /api/users/{id}` | Ключ админа, ID профиля участника, поля `name`, `email` и текущая `version` | `200` и обновлённый [UserResponse](#userresponse) | `400`, `401`, `403`, `404`, `409` при устаревшей версии, занятом email или недопустимом состоянии профиля |
+| `DELETE /api/users/{id}` | Ключ админа и ID профиля участника | `204` без тела. Повторная деактивация также возвращает `204` | `400`, `401`, `403`, `404`, `409` при деактивации админа |
+| `POST /api/users/{id}/api-key/rotate` | Ключ админа и ID активного участника | `200`, профиль и новый `apiKey` | `400`, `401`, `403`, `404`, `409` при недопустимом состоянии профиля |
+
+Сбои gRPC могут вернуть `502`, `503` или `504`. Страница списка содержит `content`, `page`, `size`, `hasNext` и `nextAfterId`. Для следующей страницы передай `nextAfterId` как `afterId`. Размер страницы задаёт `USER_PAGE_SIZE` от 1 до 100, по умолчанию 10. Для нумерованных страниц смещение ограничено `USER_MAX_PAGE_OFFSET`.
+
+После сбоя повтори создание с исходными данными и тем же `Idempotency-Key`. Сервис вернёт исходный ключ, пока он действует. Если создание выполнялось без заголовка и ответ потерялся, найди участника и выпусти новый ключ через ротацию.
+
+#### UserBody
+
+| Поле | Тип | Правило |
+| --- | --- | --- |
+| `name` | Строка | Обязательное отображаемое имя длиной от 1 до 100 символов после удаления пробелов по краям |
+| `email` | Строка | Обязательный адрес до 254 символов. Сервис удаляет пробелы по краям, приводит адрес к нижнему регистру и проверяет уникальность среди всех профилей |
+
+```json
+{
+  "name": "Алексей",
+  "email": "alex@example.com"
+}
+```
+
+#### UserResponse
+
+Профиль содержит `id` целого 64-битного типа, `name`, `email`, роль `PARTICIPANT` или `ADMIN`, признак активности `active` и номер версии `version`. Передай текущую `version` при обновлении профиля.
+
+```json
+{
+  "id": 2,
+  "name": "Алексей",
+  "email": "alex@example.com",
+  "role": "PARTICIPANT",
+  "active": true,
+  "version": 1
+}
+```
+
+### Заявки на бронирование
+
+Для заявок тоже нужен персональный ключ. Список заявок нумеруется с нуля, размер страницы задаёт `BOOKING_REQUEST_PAGE_SIZE`, по умолчанию `10`.
+
+| Метод и путь | Доступ и результат |
+| --- | --- |
+| `POST /api/booking-requests` | Участник передаёт [BookingRequest](#bookingrequest) и получает `201` и заявку в статусе `PENDING`. Заявка не занимает слот |
+| `GET /api/booking-requests?page=0` | Участник видит свои заявки, админ видит все |
+| `GET /api/booking-requests/{id}` | Автор или админ получает карточку заявки |
+| `POST /api/booking-requests/{id}/approve` | Админ получает `200`, статус `APPROVED`, `bookingId`, `approvedBy` и `approvedAt`. Повторный вызов возвращает тот же результат. Занятый слот, прошедшее время начала или неактивный автор дают `409` |
+
 ### HTTP-статусы и ошибки
 
 | Код | Когда возвращается |
@@ -203,13 +287,15 @@ flowchart LR
 | `201 Created` | Создана бронь или помещение. Путь к ресурсу передаётся в `Location` |
 | `204 No Content` | Помещение удалено или бронь отменена. Тело ответа пустое |
 | `400 Bad Request` | Некорректный JSON, неизвестное поле, ошибка валидации или параметр неверного типа. Примеры — строка вместо числового `id`, пропущенный `date`, отрицательный `page`, начало брони в прошлом |
+| `401 Unauthorized` | Для защищённого запроса нужен действующий ключ активного пользователя |
+| `403 Forbidden` | Роль или владелец ресурса не позволяют выполнить операцию |
 | `404 Not Found` | Помещение или действующая бронь не найдены. Для бронирования и расписания этот код также возможен, пока удаление помещения завершается |
-| `409 Conflict` | Время уже занято или у удаляемого помещения есть записи в `bookings` |
+| `409 Conflict` | Слот занят, заявку нельзя одобрить, email уже используется или у удаляемого помещения есть брони |
 | `415 Unsupported Media Type` | Spring MVC получил запрос с телом в неподдерживаемом формате |
 | `500 Internal Server Error` | Ошибка БД или транзакции в `booking-service`. Необработанные сбои приложения тоже могут дать `500` |
-| `502 Bad Gateway` | Внутренняя ошибка при вызове `room-service` |
-| `503 Service Unavailable` | `room-service` недоступен |
-| `504 Gateway Timeout` | Для вызова к `room-service` истёк дедлайн |
+| `502 Bad Gateway` | Внутренняя ошибка при вызове `room-service` или `user-service` |
+| `503 Service Unavailable` | `room-service` или `user-service` недоступен |
+| `504 Gateway Timeout` | Для вызова к `room-service` или `user-service` истёк дедлайн |
 
 Ошибки, обработанные приложением, возвращаются в формате `{"message":"..."}`. Например, конфликт при создании брони выглядит так.
 
@@ -223,45 +309,113 @@ flowchart LR
 
 ## Переменные окружения
 
-Для обычного `make run` уже заданы локальные значения по умолчанию. Чтобы переопределить их, скопируй [.env.example](.env.example) в `.env`, если файла ещё нет, и отредактируй нужные строки.
+Compose читает параметры из локального `.env`. Скопируй шаблон при первом запуске или добавь недостающие строки в существующий файл. Значения по умолчанию позволяют запустить приложения и без файла. Для защищённых операций задай `USER_ADMIN_API_KEY`. [Шаблон окружения](.env.example)
 
 ### Настройки Docker Compose
 
 | Переменная | По умолчанию | Назначение |
 | --- | --- | --- |
-| `APP_PORT` | `8080` | Порт на хосте для REST, Swagger UI и OpenAPI. В контейнере `booking-service` слушает `8080` |
+| `APP_PORT` | `8080` | Порт на хосте для REST, Swagger UI и OpenAPI |
+| `SERVER_PORT` | `8080` | HTTP-порт приложения `booking-service` и адрес для проверки его готовности |
 | `APP_TIME_ZONE` | `Europe/Moscow` | Часовой пояс для локальных дат начала и окончания брони и проверки, что начало не в прошлом |
+| `APP_LOG_LEVEL` | `INFO` | Уровень логирования пакета `ru.booking` во всех приложениях |
+| `APP_SHUTDOWN_TIMEOUT` | `15s` | Время, отведённое на одну фазу остановки Spring |
+| `ROOM_GRPC_PORT` | `9090` | Внутренний порт gRPC каталога помещений, общий для сервера, клиента и проверки готовности |
+| `USER_GRPC_PORT` | `9091` | Внутренний порт gRPC каталога пользователей, общий для сервера, клиента и проверки готовности |
 | `ROOM_RPC_TIMEOUT_MS` | `1000` | Дедлайн одной попытки gRPC-запроса от `booking-service` к `room-service`, в миллисекундах |
+| `USER_RPC_TIMEOUT_MS` | `1000` | Дедлайн одной попытки gRPC-запроса от `booking-service` к `user-service`, в миллисекундах |
+| `GRPC_RETRY_DELAY_MS` | `100` | Пауза перед повторным вызовом любого из каталогов |
+| `GRPC_CLIENT_SHUTDOWN_TIMEOUT_SECONDS`, `GRPC_SERVER_SHUTDOWN_TIMEOUT_SECONDS` | `3`, `10` | Время на завершение gRPC-вызовов при остановке клиента и сервера соответственно |
 | `DB_PORT` | `5432` | Порт PostgreSQL на хосте для IDE, `psql` и локально запущенных приложений. Из контейнеров PostgreSQL доступен как `db:5432` |
 | `KAFKA_PORT` | `9092` | Порт Kafka на хосте. Адрес внутри Compose — `kafka:9092` |
 | `POSTGRES_PASSWORD` | `postgres-local-password` | Пароль административной роли `postgres` при инициализации PostgreSQL |
+| `DB_CONNECT_TIMEOUT_MS` | `2000` | Время ожидания соединения с PostgreSQL. Используется JDBC и пулом R2DBC |
+| `DB_SOCKET_TIMEOUT_SECONDS` | `5` | Время ожидания чтения PostgreSQL в JDBC |
+| `DB_TRANSACTION_TIMEOUT` | `5s` | Длительность транзакции по умолчанию |
 | `ROOM_DB_USER` | `rooms` | Роль, которой принадлежит база `rooms` и под которой подключается `room-service` |
 | `ROOM_DB_PASSWORD` | `rooms-local-password` | Пароль роли `ROOM_DB_USER` |
 | `BOOKING_DB_USER` | `booking` | Роль, которой принадлежит база `booking` и под которой подключается `booking-service` |
 | `BOOKING_DB_PASSWORD` | `booking-local-password` | Пароль роли `BOOKING_DB_USER` |
-| `BOOKING_OUTBOX_R2DBC_URL` | Пусто | Необязательное переопределение адреса R2DBC для фоновой обработки outbox. Укажи URL формата `r2dbc:postgresql://хост:порт/booking` той же базы |
+| `USER_DB_USER` | `users` | Роль базы `users` для `user-service` |
+| `USER_DB_PASSWORD` | `users-local-password` | Пароль роли `USER_DB_USER` |
+| `USER_ADMIN_NAME` | `Администратор` | Имя первого админа |
+| `USER_ADMIN_EMAIL` | `admin@booking.local` | Email первого админа |
+| `USER_ADMIN_API_KEY` | Пусто | Ключ для создания первого админа. Сгенерируй его командой `openssl rand -hex 32` и сохрани в локальном `.env` |
+| `USER_PAGE_SIZE`, `BOOKING_REQUEST_PAGE_SIZE`, `BOOKING_HISTORY_PAGE_SIZE` | `10` для каждого списка | Размер страницы профилей, заявок и истории соответственно |
 
 Учётные данные задаются при первом запуске на пустом томе PostgreSQL. Чтобы сменить пароль существующей роли, измени его в PostgreSQL и укажи то же значение в окружении приложений. Изменение `.env` само по себе меняет конфигурацию запуска, а роли в сохранённой базе остаются прежними.
 
-### Настройки приложений при запуске из IDE или JAR
+### Настройки booking-service
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `BOOKING_MVC_REQUEST_TIMEOUT` | `12s` | Время ожидания асинхронного REST-запроса |
+| `BOOKING_DB_QUERY_TIMEOUT_SECONDS` | `5` | Дедлайн SQL-запросов через JdbcTemplate и R2DBC |
+| `BOOKING_OUTBOX_R2DBC_URL` | Пусто | Переопределение R2DBC-адреса той же базы. По умолчанию адрес берётся из JDBC |
+| `BOOKING_OUTBOX_MAX_CONNECTIONS`, `BOOKING_OUTBOX_BATCH_SIZE` | `2`, `32` | Размер пула R2DBC и максимальное число событий в порции |
+| `BOOKING_OUTBOX_POLL_INTERVAL_MS`, `BOOKING_ROOM_DELETION_POLL_INTERVAL_MS`, `BOOKING_WORKER_RETRY_DELAY_MS` | `250`, `2000`, `2000` | Интервалы проверки outbox и незавершённых удалений, а также пауза после ошибки фоновой задачи |
+| `BOOKING_WORKER_SHUTDOWN_TIMEOUT_MS`, `BOOKING_WORKER_CANCEL_TIMEOUT_MS` | `10000`, `2000` | Время на завершение фоновых задач и дополнительное ожидание после их отмены |
+| `BOOKING_KAFKA_EVENTS_TOPIC`, `BOOKING_KAFKA_HISTORY_GROUP` | `booking-events-v1`, `booking-history-v1` | Топик событий брони и группа обработчика истории |
+| `BOOKING_KAFKA_TOPIC_PARTITIONS`, `BOOKING_KAFKA_TOPIC_REPLICAS` | `1`, `1` | Число партиций и реплик при настройке топиков. Локальный Compose запускает один брокер |
+| `BOOKING_KAFKA_CONSUMER_RETRY_DELAY_MS` | `1000` | Пауза между попытками обработки сообщения |
+| `BOOKING_KAFKA_PRODUCER_MAX_BLOCK_MS`, `BOOKING_KAFKA_PRODUCER_REQUEST_TIMEOUT_MS`, `BOOKING_KAFKA_PRODUCER_DELIVERY_TIMEOUT_MS` | `2000`, `2500`, `5000` | Время блокировки отправителя, ожидания ответа брокера и доставки сообщения |
+| `BOOKING_KAFKA_ADMIN_OPERATION_TIMEOUT`, `BOOKING_KAFKA_ADMIN_REQUEST_TIMEOUT_MS`, `BOOKING_KAFKA_ADMIN_API_TIMEOUT_MS` | `4s`, `2000`, `5000` | Дедлайны настройки топиков, отдельного запроса к брокеру и административного вызова Kafka |
+
+### Настройки user-service
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `USER_SECURITY_DIR` | `./.local/user-security` | Каталог сертификатов и pepper для Compose. Реплики с общей базой используют один pepper |
+| `USER_TLS_BOOKING_IDENTITY`, `USER_TLS_HEALTH_IDENTITY` | `booking-service`, `user-health` | Разные DNS SAN клиентских сертификатов для каталога и readiness |
+| `USER_ADMIN_ROTATE_KEY` | `false` | Явная смена ключа действующего администратора при запуске |
+| `USER_MAX_PAGE_OFFSET` | `10000` | Максимальное смещение для нумерованных страниц |
+| `USER_DB_CONNECT_TIMEOUT_MS`, `USER_DB_BUDGET_MS` | `750`, `800` | Ожидание соединения и бюджет SQL-транзакции |
+| `USER_DB_MAX_POOL_SIZE`, `USER_DB_MIN_IDLE`, `USER_DB_MAX_LIFETIME_MS`, `USER_DB_CANCEL_SIGNAL_TIMEOUT_SECONDS` | `8`, `1`, `1800000`, `1` | Размер и срок жизни соединений Hikari и дедлайн PostgreSQL cancel |
+| `USER_DB_THREADS`, `USER_RPC_THREADS`, `USER_RPC_QUEUE_SIZE`, `USER_MAX_CONCURRENT_CALLS` | `7`, `4`, `128`, `32` | Конкурентность JDBC, исполнителя gRPC и лимит вызовов на соединение |
+| `USER_GRPC_MAX_MESSAGE_BYTES`, `USER_GRPC_MAX_METADATA_BYTES` | `8192`, `8192` | Ограничения входящего сообщения и метаданных |
+| `USER_GRPC_KEEPALIVE_SECONDS`, `USER_GRPC_KEEPALIVE_TIMEOUT_SECONDS` | `60`, `10` | Интервал и дедлайн HTTP/2 keepalive |
+| `USER_GRPC_MAX_IDLE_SECONDS`, `USER_GRPC_MAX_AGE_SECONDS`, `USER_GRPC_MAX_AGE_GRACE_SECONDS` | `300`, `3600`, `30` | Лимиты простоя, возраста соединения и завершения активных вызовов |
+| `USER_HEALTH_INTERVAL_MS`, `USER_HEALTH_PROBE_TIMEOUT_MS` | `1000`, `2000` | Интервал проверки БД и дедлайн клиентского gRPC healthcheck |
+| `USER_INVALID_KEY_ALERT_THRESHOLD`, `USER_INVALID_KEY_ALERT_INTERVAL_MS` | `10`, `60000` | Порог предупреждения об ошибках ключей и минимальный интервал между предупреждениями |
+| `USER_LOG_FORMAT`, `USER_OTLP_TRACES_ENDPOINT` | `logstash`, пусто | Формат JSON-логов и необязательный адрес OTLP/gRPC-коллектора |
+
+`make user-security` создаёт материалы для локального запуска. Для развёртывания подготовь серверный сертификат с DNS-именем `USER_SERVICE_HOST`, отдельный клиентский сертификат для `booking-service`, сертификат для healthcheck и файл `pepper` с 32 случайными байтами. Сохраняй pepper вместе с резервной копией конфигурации. От него зависит проверка действующих ключей и восстановление ответов по ключу идемпотентности.
+
+Логи gRPC содержат `request_id` и `trace_id`. Для отправки OpenTelemetry-трасс укажи OTLP-коллектор в `USER_OTLP_TRACES_ENDPOINT`.
+
+### Готовность и остановка в Compose
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `HEALTHCHECK_RETRIES` | `20` | Число неудачных проверок до статуса `unhealthy` |
+| `DB_HEALTHCHECK_INTERVAL`, `DB_HEALTHCHECK_TIMEOUT` | `3s`, `3s` | Интервал и дедлайн проверки PostgreSQL |
+| `KAFKA_HEALTHCHECK_INTERVAL`, `KAFKA_HEALTHCHECK_TIMEOUT`, `KAFKA_HEALTHCHECK_START_PERIOD` | `5s`, `5s`, `10s` | Интервал, дедлайн и время на начальный запуск Kafka |
+| `CATALOG_HEALTHCHECK_INTERVAL`, `CATALOG_HEALTHCHECK_TIMEOUT`, `CATALOG_HEALTHCHECK_CONNECT_TIMEOUT_SECONDS` | `3s`, `3s`, `2` | Интервал и дедлайн проверок каталогов. Тайм-аут TCP применяется к `room-service` |
+| `BOOKING_HEALTHCHECK_INTERVAL`, `BOOKING_HEALTHCHECK_TIMEOUT` | `5s`, `4s` | Интервал и дедлайн проверки REST API |
+| `CATALOG_STOP_GRACE_PERIOD`, `BOOKING_STOP_GRACE_PERIOD` | `20s`, `60s` | Время на остановку контейнеров каталогов и `booking-service` |
+
+### Адреса в Compose и вне Compose
 
 | Переменная | Значение вне Compose по умолчанию | Где используется |
 | --- | --- | --- |
 | `ROOM_DB_URL` | `jdbc:postgresql://localhost:5432/rooms` | JDBC-адрес для `room-service`. Compose передаёт `jdbc:postgresql://db:5432/rooms` |
 | `BOOKING_DB_URL` | `jdbc:postgresql://localhost:5432/booking` | JDBC-адрес для `booking-service`. Compose передаёт `jdbc:postgresql://db:5432/booking` |
-| `ROOM_GRPC_PORT` | `9090` | Порт gRPC-сервера помещений и порт в gRPC-клиенте бронирований. При изменении задай его обоим приложениям |
+| `USER_DB_URL` | `jdbc:postgresql://localhost:5432/users` | JDBC-адрес для `user-service`. Compose передаёт `jdbc:postgresql://db:5432/users` |
 | `ROOM_SERVICE_HOST` | `localhost` | Хост каталога для gRPC-клиента в `booking-service`. Compose передаёт `room-service` |
-| `SERVER_PORT` | `8080` | HTTP-порт самого `booking-service` вне Compose. Для смены внешнего порта при запуске через Compose используй `APP_PORT` |
+| `USER_SERVICE_HOST` | `localhost` | Хост `user-service` для gRPC-клиента. Compose передаёт `user-service` |
 | `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Начальный адрес брокера для `booking-service`. Compose передаёт `kafka:9092` |
-| `APP_LOG_LEVEL` | `INFO` | Уровень логирования пакета `ru.booking` в `booking-service` |
+| `USER_TLS_CA_FILE`, `USER_TLS_CERT_FILE`, `USER_TLS_KEY_FILE` | `ca.pem`, `server.pem`, `server-key.pem` в `.local/user-security` | CA и удостоверение gRPC-сервера |
+| `USER_CLIENT_TLS_CERT_FILE`, `USER_CLIENT_TLS_KEY_FILE` | `booking.pem`, `booking-key.pem` в том же каталоге | Удостоверение клиента в `booking-service` |
+| `USER_HEALTH_TLS_CERT_FILE`, `USER_HEALTH_TLS_KEY_FILE`, `USER_HEALTH_HOST` | `health.pem`, `health-key.pem`, `localhost` | Удостоверение и адрес клиентской проверки готовности |
+| `USER_KEY_PEPPER_FILE` | `.local/user-security/pepper` | 32-байтовый секрет для HMAC |
 
-При запуске сервисов вне Compose передай `ROOM_DB_PASSWORD` и `BOOKING_DB_PASSWORD` из окружения IDE или терминала. Если базы подняты через `make infra` с настройками по умолчанию, передай также `ROOM_DB_USER=rooms`. У приложения `room-service` без этой переменной JDBC-пользователь по умолчанию — `booking`. Если менял `DB_PORT` или `KAFKA_PORT`, укажи соответствующие значения в JDBC-адресах и `KAFKA_BOOTSTRAP_SERVERS`.
+При запуске из IDE или JAR передай значения из `.env` в окружение приложения. Локальные JDBC-адреса используют `DB_PORT`, адрес Kafka использует `KAFKA_PORT`. Если поменял `USER_SECURITY_DIR`, укажи пути к сгенерированным файлам через переменные TLS и `USER_KEY_PEPPER_FILE` из таблицы.
 
 Адрес R2DBC по умолчанию строится из `BOOKING_DB_URL`. Обработчик берёт учётные данные из настроек подключения `booking-service`, если они отсутствуют в адресе R2DBC.
 
 ## Схема PostgreSQL
 
-Обе базы находятся в одном экземпляре PostgreSQL, таблицы находятся в схеме `public`. Сервис помещений владеет базой `rooms`, сервис бронирований владеет базой `booking`. Для `room_id` нет межбазового внешнего ключа. Существование помещения проверяется по gRPC, а гонка между удалением и бронированием закрывается транзакционной блокировкой в базе `booking`.
+В одном экземпляре PostgreSQL находятся базы `rooms`, `users` и `booking`. Таблицы находятся в схеме `public`. `booking-service` проверяет существование помещения и пользователя по gRPC. Транзакционная блокировка в базе `booking` координирует удаление помещения, прямое бронирование и одобрение заявок.
 
 ### База `rooms`
 
@@ -276,9 +430,28 @@ flowchart LR
 | `capacity` | `INTEGER NOT NULL`, больше `0` | Вместимость помещения |
 | `description` | `VARCHAR(1000) NOT NULL DEFAULT ''` | Описание помещения |
 
+### База `users`
+
+#### `users`
+
+Справочник пользователей и данные для проверки ключей. Миграция V2 преобразует старые SHA-256-хеши в двоичный формат, а первый успешный запрос со старым ключом переводит его на HMAC-SHA256. Для записей из V1 начальные времена аудита отражают момент миграции. При деактивации профиль и его email сохраняются. [Схема профилей](user-service/src/main/resources/db/user/V1__create_users.sql), [миграция V2](user-service/src/main/resources/db/user/V2__harden_user_profiles.sql)
+
+| Колонка | Тип и ограничения | Назначение |
+| --- | --- | --- |
+| `id` | `BIGINT`, первичный ключ, identity | ID профиля, генерируется PostgreSQL |
+| `name` | `VARCHAR(100) NOT NULL` | Отображаемое имя |
+| `email` | `VARCHAR(254) NOT NULL UNIQUE` | Нормализованный email |
+| `role` | `VARCHAR(11) NOT NULL`, `PARTICIPANT` или `ADMIN` | Роль профиля |
+| `active` | `BOOLEAN NOT NULL DEFAULT TRUE` | Признак активности профиля |
+| `api_key_hash` | `BYTEA NOT NULL UNIQUE`, 32 байта | HMAC-SHA256 для новых ключей, SHA-256 для записей до первого успешного запроса |
+| `key_scheme` | `SMALLINT NOT NULL`, `1` или `2` | Схема проверки персонального ключа |
+| `created_at`, `updated_at` | `TIMESTAMPTZ NOT NULL` | Время создания и последнего изменения |
+| `version` | Положительный `BIGINT` | Версия профиля для конкурентных обновлений |
+| `creation_id`, `creation_fingerprint` | Уникальный `UUID` и 32 байта HMAC, оба могут быть `NULL` | Данные для безопасного повтора создания профиля |
+
 ### База `booking`
 
-Все прикладные таблицы этой базы описаны в миграции [V1__create_booking_tables.sql](booking-service/src/main/resources/db/booking/V1__create_booking_tables.sql).
+Начальная схема и изменения для согласования брони описаны в миграциях [V1__create_booking_tables.sql](booking-service/src/main/resources/db/booking/V1__create_booking_tables.sql) и [V2__add_booking_owners_and_requests.sql](booking-service/src/main/resources/db/booking/V2__add_booking_owners_and_requests.sql).
 
 #### `bookings`
 
@@ -288,12 +461,17 @@ flowchart LR
 | --- | --- | --- |
 | `id` | `BIGINT`, первичный ключ, identity | ID брони, генерируется PostgreSQL |
 | `room_id` | `BIGINT NOT NULL`, больше `0` | ID помещения из базы `rooms` |
+| `user_id` | `BIGINT`, больше `0` или `NULL` | ID владельца. Старые брони сохраняют `NULL` |
 | `booked_by` | `VARCHAR(100) NOT NULL`, проверка непустого значения после `trim` | Имя бронирующего |
 | `title` | `VARCHAR(200) NOT NULL`, проверка непустого значения после `trim` | Название встречи |
 | `start_time` | `TIMESTAMP(6) WITHOUT TIME ZONE NOT NULL` | Локальное время начала с точностью до микросекунд |
 | `end_time` | `TIMESTAMP(6) WITHOUT TIME ZONE NOT NULL`, позже `start_time` | Локальное время окончания с точностью до микросекунд |
 
 Индекс `idx_bookings_room_time` по `room_id`, `start_time` и `end_time` используется для поиска по помещению и интервалу.
+
+#### `booking_requests`
+
+Заявка хранит ID автора и помещения, название, интервал и статус. После одобрения сохраняются ID брони, ID админа и время одобрения. ID брони остаётся в заявке после отмены брони, чтобы повторный запрос одобрения мог вернуть прежний результат.
 
 #### `room_deletions`
 
@@ -322,6 +500,7 @@ flowchart LR
 | --- | --- | --- |
 | `booking_id` | `BIGINT`, первичный ключ | Исходный ID брони. Одна запись истории на ID |
 | `room_id` | `BIGINT NOT NULL` | ID помещения, для которого создавалась бронь |
+| `user_id` | `BIGINT`, больше `0` или `NULL` | ID владельца из события |
 | `booked_by` | `VARCHAR(100) NOT NULL` | Имя бронирующего на момент записи события |
 | `title` | `VARCHAR(200) NOT NULL` | Название встречи из события |
 | `start_time` | `TIMESTAMP(6) WITHOUT TIME ZONE NOT NULL` | Локальное время начала брони |
@@ -352,17 +531,48 @@ Flyway создаёт эту таблицу отдельно в каждой б�
 | --- | --- |
 | `make run` или `make up` | Собрать образы и дождаться готовности всех контейнеров |
 | `make status` | Проверить состояние контейнеров |
-| `make logs` | Смотреть логи обоих приложений |
+| `make logs` | Смотреть логи трёх приложений |
 | `make down` | Остановить backend с сохранением данных |
-| `make db` | Запустить только PostgreSQL |
+| `make db` | Запустить PostgreSQL и подготовить базу `users` |
 | `make infra` | Запустить PostgreSQL и Kafka для разработки |
-| `make build` | Собрать исполняемые JAR обоих сервисов |
+| `make user-security` | Подготовить локальные сертификаты mTLS и секрет HMAC |
+| `make build` | Собрать исполняемые JAR всех сервисов |
 | `make test` | Запустить модульные и MVC-тесты |
-| `make test-integration` | Запустить сквозные тесты с обоими приложениями, PostgreSQL и Kafka |
+| `make test-integration` | Запустить интеграционные тесты `user-service` и сквозные тесты всех трёх сервисов |
 | `make check` | Выполнить KtLint и все тесты |
 | `make format` | Применить форматирование KtLint |
 | `make clean` | Удалить результаты сборки Gradle |
 
-Для Gradle-команд нужна JDK 21, для сквозных тестов также нужен Docker. Чтобы запустить приложения вне контейнеров, подними зависимости командой `make infra`, задай [переменные для локального запуска](#настройки-приложений-при-запуске-из-ide-или-jar) и запусти `./gradlew :room-service:bootRun` и `./gradlew :booking-service:bootRun` в двух терминалах.
+### Запуск из IDE или JAR
 
-Сквозные тесты проверяют жизненный цикл брони, Swagger, пагинацию истории, валидацию, пересечения интервалов, параллельные запросы и восстановление после недоступности сервиса помещений или Kafka.
+Нужны JDK 21, Docker Compose и OpenSSL. Если `.env` ещё нет, скопируй `.env.example` в `.env` и задай `USER_ADMIN_API_KEY` для первого админа, как описано в разделе [«Запуск»](#запуск).
+
+Из корня проекта подними PostgreSQL и Kafka, подготовь базу `users` и файлы mTLS.
+
+```bash
+make infra user-security
+```
+
+Для запуска JAR собери приложения командой `make build`. В каждом из трёх терминалов перейди в корень проекта и загрузи переменные из `.env`.
+
+```bash
+set -a
+. ./.env
+set +a
+```
+
+Запусти по одному сервису в каждом терминале. Сначала запусти `room-service` и `user-service`, затем `booking-service`.
+
+```bash
+java -jar room-service/build/libs/app.jar
+java -jar user-service/build/libs/app.jar
+java -jar booking-service/build/libs/app.jar
+```
+
+При запуске из IDE передай те же переменные в конфигурации трёх приложений и укажи корень репозитория как рабочую директорию. Адреса и пути к сертификатам описаны в разделе [«Адреса в Compose и вне Compose»](#адреса-в-compose-и-вне-compose).
+
+### Интеграционные тесты
+
+Для `make test-integration` нужны JDK 21, запущенный Docker и OpenSSL. Testcontainers поднимает тестовые PostgreSQL и Kafka, а тесты запускают сервисы самостоятельно.
+
+Сквозные тесты проверяют подачу и одобрение заявки, обновление истории по событиям Kafka, Swagger, пагинацию, пересечения интервалов, конкурентные запросы и обработку сбоев зависимостей. Интеграционные тесты `user-service` проверяют миграции, создание первого админа, ротацию ключей, готовность по mTLS и дедлайны gRPC.

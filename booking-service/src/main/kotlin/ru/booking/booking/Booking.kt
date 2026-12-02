@@ -9,4 +9,5 @@ data class Booking(
     val title: String,
     val startTime: LocalDateTime,
     val endTime: LocalDateTime,
+    val userId: Long? = null,
 )

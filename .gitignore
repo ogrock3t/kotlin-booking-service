@@ -4,5 +4,6 @@ build/
 .idea/
 *.iml
 .env
+.local/
 .DS_Store
 

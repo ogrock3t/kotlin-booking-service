@@ -14,6 +14,9 @@ import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
 import ru.booking.booking.room.RoomServiceException
+import ru.booking.booking.user.ForbiddenException
+import ru.booking.booking.user.UnauthenticatedException
+import ru.booking.booking.user.UserServiceException
 
 @RestControllerAdvice
 class ApiExceptionHandler {
@@ -27,6 +30,15 @@ class ApiExceptionHandler {
 
     @ExceptionHandler(ValidationException::class)
     fun invalid(error: ValidationException) = response(HttpStatus.BAD_REQUEST, error.message!!)
+
+    @ExceptionHandler(UnauthenticatedException::class)
+    fun unauthenticated(error: UnauthenticatedException): ResponseEntity<ApiError> =
+        ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+            .header("WWW-Authenticate", "Bearer")
+            .body(ApiError(error.message!!))
+
+    @ExceptionHandler(ForbiddenException::class)
+    fun forbidden(error: ForbiddenException) = response(HttpStatus.FORBIDDEN, error.message!!)
 
     @ExceptionHandler(MethodArgumentNotValidException::class)
     fun invalidBody(error: MethodArgumentNotValidException): ResponseEntity<ApiError> {
@@ -58,6 +70,20 @@ class ApiExceptionHandler {
             Status.Code.UNAVAILABLE -> response(HttpStatus.SERVICE_UNAVAILABLE, "Room service is unavailable")
             Status.Code.DEADLINE_EXCEEDED -> response(HttpStatus.GATEWAY_TIMEOUT, "Room service timed out")
             else -> response(HttpStatus.BAD_GATEWAY, "Room service request failed")
+        }
+    }
+
+    @ExceptionHandler(UserServiceException::class)
+    fun userServiceError(error: UserServiceException): ResponseEntity<ApiError> {
+        log.warn("User service request failed with gRPC status {}", error.code)
+        return when (error.code) {
+            Status.Code.UNAVAILABLE, Status.Code.RESOURCE_EXHAUSTED ->
+                response(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "User service is unavailable",
+                )
+            Status.Code.DEADLINE_EXCEEDED -> response(HttpStatus.GATEWAY_TIMEOUT, "User service timed out")
+            else -> response(HttpStatus.BAD_GATEWAY, "User service request failed")
         }
     }
 

@@ -21,9 +21,11 @@ class BookingEntity(
     val startTime: LocalDateTime,
     @Column(name = "end_time", nullable = false)
     val endTime: LocalDateTime,
+    @Column(name = "user_id")
+    val userId: Long? = null,
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     val id: Long? = null,
 ) {
-    fun toBooking() = Booking(checkNotNull(id), roomId, bookedBy, title, startTime, endTime)
+    fun toBooking() = Booking(checkNotNull(id), roomId, bookedBy, title, startTime, endTime, userId)
 }

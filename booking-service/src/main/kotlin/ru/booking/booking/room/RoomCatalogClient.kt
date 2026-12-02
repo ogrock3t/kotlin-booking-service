@@ -24,6 +24,8 @@ class RoomCatalogClient(
     @Value("\${app.rooms.host}") host: String,
     @Value("\${app.rooms.port}") port: Int,
     @Value("\${app.rooms.timeout-ms}") private val timeoutMillis: Long,
+    @Value("\${app.grpc-client.retry-delay-ms}") private val retryDelayMillis: Long,
+    @Value("\${app.grpc-client.shutdown-timeout-seconds}") private val shutdownTimeoutSeconds: Long,
 ) {
     private val channel = ManagedChannelBuilder.forAddress(host, port).usePlaintext().build()
     private val stub = RoomCatalogCoroutineStub(channel)
@@ -56,7 +58,7 @@ class RoomCatalogClient(
             if (!retry || error.status.code !in retryableStatuses) throw translate(error)
         }
 
-        delay(100)
+        delay(retryDelayMillis)
         try {
             return stub.withDeadlineAfter(timeoutMillis, TimeUnit.MILLISECONDS).operation()
         } catch (error: StatusException) {
@@ -75,7 +77,7 @@ class RoomCatalogClient(
     fun close() {
         channel.shutdown()
         try {
-            if (!channel.awaitTermination(3, TimeUnit.SECONDS)) channel.shutdownNow()
+            if (!channel.awaitTermination(shutdownTimeoutSeconds, TimeUnit.SECONDS)) channel.shutdownNow()
         } catch (_: InterruptedException) {
             channel.shutdownNow()
             Thread.currentThread().interrupt()

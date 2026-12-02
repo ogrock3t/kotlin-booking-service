@@ -16,7 +16,12 @@ import org.springframework.kafka.listener.DefaultErrorHandler
 import org.springframework.util.backoff.FixedBackOff
 
 @Configuration
-class BookingKafkaConfig {
+class BookingKafkaConfig(
+    @Value("\${app.kafka.booking-events-topic}") private val topic: String,
+    @Value("\${app.kafka.partitions}") private val partitions: Int,
+    @Value("\${app.kafka.replicas}") private val replicas: Int,
+    @Value("\${app.kafka.consumer-retry-delay-ms}") private val consumerRetryDelayMillis: Long,
+) {
     @Bean
     fun kafkaListenerContainerFactory(
         configurer: ConcurrentKafkaListenerContainerFactoryConfigurer,
@@ -29,20 +34,16 @@ class BookingKafkaConfig {
         }
 
     @Bean
-    fun bookingEventsTopic(
-        @Value("\${app.kafka.booking-events-topic}") topic: String,
-    ): NewTopic = TopicBuilder.name(topic).partitions(1).replicas(1).build()
+    fun bookingEventsTopic(): NewTopic = TopicBuilder.name(topic).partitions(partitions).replicas(replicas).build()
 
     @Bean
-    fun bookingEventsDeadLetterTopic(
-        @Value("\${app.kafka.booking-events-topic}") topic: String,
-    ): NewTopic = TopicBuilder.name("$topic.DLT").partitions(1).replicas(1).build()
+    fun bookingEventsDeadLetterTopic(): NewTopic = TopicBuilder.name("$topic.DLT").partitions(partitions).replicas(replicas).build()
 
     @Bean
     fun bookingKafkaErrorHandler(kafka: KafkaTemplate<String, String>): DefaultErrorHandler {
         val deadLetters = DeadLetterPublishingRecoverer(kafka)
         deadLetters.setFailIfSendResultIsError(true)
-        return DefaultErrorHandler(deadLetters, FixedBackOff(1_000, FixedBackOff.UNLIMITED_ATTEMPTS)).apply {
+        return DefaultErrorHandler(deadLetters, FixedBackOff(consumerRetryDelayMillis, FixedBackOff.UNLIMITED_ATTEMPTS)).apply {
             addNotRetryableExceptions(JsonProcessingException::class.java)
         }
     }

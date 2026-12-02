@@ -18,6 +18,8 @@ import ru.booking.booking.history.BookingHistoryPage
 import ru.booking.booking.history.BookingHistoryRepository
 import ru.booking.booking.room.RoomCatalogClient
 import ru.booking.booking.room.RoomServiceException
+import ru.booking.contract.users.v1.Actor
+import ru.booking.contract.users.v1.UserRole
 import ru.booking.room.Room
 import ru.booking.shared.NotFoundException
 import ru.booking.shared.ValidationException
@@ -44,6 +46,7 @@ class BookingServiceTest {
         val page = BookingHistoryPage(emptyList(), page = 0, size = 10, hasNext = false)
         val date = input.startTime.toLocalDate()
         val schedule = listOf(Booking(7, input.roomId, input.bookedBy, input.title, input.startTime, input.endTime))
+        val admin = Actor.newBuilder().setId(1).setRole(UserRole.ADMIN).build()
 
         Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { callerDispatcher ->
             runBlocking(callerDispatcher) {
@@ -60,12 +63,12 @@ class BookingServiceTest {
                 doAnswer {
                     assertNotSame(callingThread, Thread.currentThread())
                     null
-                }.`when`(transactions).cancel(7)
+                }.`when`(transactions).cancel(7, admin)
 
                 assertEquals(page, service.findHistory(0))
                 assertEquals(schedule, service.findByRoomAndDate(input.roomId, date))
-                service.cancel(7)
-                verify(transactions).cancel(7)
+                service.cancel(7, admin)
+                verify(transactions).cancel(7, admin)
             }
         }
     }

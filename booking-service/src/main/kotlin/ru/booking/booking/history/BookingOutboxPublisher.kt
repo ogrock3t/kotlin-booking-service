@@ -27,7 +27,15 @@ class BookingOutboxPublisher(
     private val kafkaAdmin: KafkaAdmin,
     @Value("\${app.kafka.booking-events-topic}") private val topic: String,
     @Value("\${app.outbox.r2dbc-url}") r2dbcUrl: String,
+    @Value("\${app.outbox.batch-size}") private val batchSize: Int,
+    @Value("\${app.outbox.max-connections}") private val maxConnections: Int,
+    @Value("\${spring.datasource.hikari.connection-timeout}") private val connectTimeoutMillis: Long,
+    @Value("\${app.db-query-timeout-seconds}") private val queryTimeoutSeconds: Long,
 ) {
+    init {
+        require(batchSize > 0) { "BOOKING_OUTBOX_BATCH_SIZE must be positive" }
+    }
+
     private val pool = createPool(dataSource, r2dbcUrl)
     private val database = DatabaseClient.create(pool)
     private var topicsReady = false
@@ -57,7 +65,7 @@ class BookingOutboxPublisher(
 
     private fun pendingMessages(): Flow<Message> =
         database.sql("SELECT id, booking_id, payload FROM booking_outbox ORDER BY id LIMIT :limit")
-            .bind("limit", BATCH_SIZE)
+            .bind("limit", batchSize)
             .map { row, _ ->
                 Message(
                     id = checkNotNull(row.get("id", Long::class.javaObjectType)),
@@ -66,7 +74,7 @@ class BookingOutboxPublisher(
                 )
             }
             .flow()
-            .buffer(BATCH_SIZE)
+            .buffer(batchSize)
 
     private suspend fun publish(message: Message) {
         try {
@@ -84,42 +92,39 @@ class BookingOutboxPublisher(
         val payload: String,
     )
 
-    private companion object {
-        const val BATCH_SIZE = 32
-
-        fun createPool(
-            dataSource: DataSourceProperties,
-            overrideUrl: String,
-        ): ConnectionPool {
-            val jdbcAddress = dataSource.determineUrl().removePrefix("jdbc:postgresql:")
-            val url =
-                overrideUrl.ifBlank {
-                    if (jdbcAddress.startsWith("//")) {
-                        "r2dbc:postgresql:$jdbcAddress"
-                    } else {
-                        "r2dbc:postgresql://localhost/$jdbcAddress"
-                    }
+    private fun createPool(
+        dataSource: DataSourceProperties,
+        overrideUrl: String,
+    ): ConnectionPool {
+        val jdbcAddress = dataSource.determineUrl().removePrefix("jdbc:postgresql:")
+        val url =
+            overrideUrl.ifBlank {
+                if (jdbcAddress.startsWith("//")) {
+                    "r2dbc:postgresql:$jdbcAddress"
+                } else {
+                    "r2dbc:postgresql://localhost/$jdbcAddress"
                 }
-            val options = ConnectionFactoryOptions.parse(url)
-            val configured =
-                options.mutate().apply {
-                    if (!options.hasOption(ConnectionFactoryOptions.USER)) {
-                        option(ConnectionFactoryOptions.USER, dataSource.determineUsername())
-                    }
-                    if (!options.hasOption(ConnectionFactoryOptions.PASSWORD)) {
-                        option(ConnectionFactoryOptions.PASSWORD, dataSource.determinePassword())
-                    }
-                    option(ConnectionFactoryOptions.CONNECT_TIMEOUT, Duration.ofSeconds(2))
-                    option(ConnectionFactoryOptions.STATEMENT_TIMEOUT, Duration.ofSeconds(5))
-                }.build()
+            }
+        val connectTimeout = Duration.ofMillis(connectTimeoutMillis)
+        val options = ConnectionFactoryOptions.parse(url)
+        val configured =
+            options.mutate().apply {
+                if (!options.hasOption(ConnectionFactoryOptions.USER)) {
+                    option(ConnectionFactoryOptions.USER, dataSource.determineUsername())
+                }
+                if (!options.hasOption(ConnectionFactoryOptions.PASSWORD)) {
+                    option(ConnectionFactoryOptions.PASSWORD, dataSource.determinePassword())
+                }
+                option(ConnectionFactoryOptions.CONNECT_TIMEOUT, connectTimeout)
+                option(ConnectionFactoryOptions.STATEMENT_TIMEOUT, Duration.ofSeconds(queryTimeoutSeconds))
+            }.build()
 
-            return ConnectionPool(
-                ConnectionPoolConfiguration.builder(ConnectionFactories.get(configured))
-                    .initialSize(0)
-                    .maxSize(2)
-                    .maxAcquireTime(Duration.ofSeconds(2))
-                    .build(),
-            )
-        }
+        return ConnectionPool(
+            ConnectionPoolConfiguration.builder(ConnectionFactories.get(configured))
+                .initialSize(0)
+                .maxSize(maxConnections)
+                .maxAcquireTime(connectTimeout)
+                .build(),
+        )
     }
 }

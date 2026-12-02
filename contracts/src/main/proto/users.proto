@@ -1,0 +1,77 @@
+syntax = "proto3";
+
+package booking.users.v1;
+
+option java_multiple_files = true;
+option java_package = "ru.booking.contract.users.v1";
+
+import "google/protobuf/empty.proto";
+
+service UserCatalog {
+  rpc ResolveActor(ResolveActorRequest) returns (Actor);
+  rpc GetUser(UserId) returns (UserProfile);
+  rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+  rpc CreateUser(UserData) returns (CreatedUser);
+  rpc UpdateUser(UpdateUserRequest) returns (UserProfile);
+  rpc DeactivateUser(UserId) returns (google.protobuf.Empty);
+  rpc RotateUserKey(UserId) returns (CreatedUser);
+}
+
+enum UserRole {
+  USER_ROLE_UNSPECIFIED = 0;
+  PARTICIPANT = 1;
+  ADMIN = 2;
+}
+
+message ResolveActorRequest {
+  string api_key = 1;
+}
+
+message Actor {
+  int64 id = 1;
+  string name = 2;
+  UserRole role = 3;
+}
+
+message UserId {
+  int64 id = 1;
+}
+
+message UserData {
+  string name = 1;
+  string email = 2;
+  optional string idempotency_key = 3;
+}
+
+message UserProfile {
+  int64 id = 1;
+  string name = 2;
+  string email = 3;
+  UserRole role = 4;
+  bool active = 5;
+  int64 version = 6;
+}
+
+message ListUsersRequest {
+  int32 page = 1;
+  optional int64 after_id = 2;
+}
+
+message ListUsersResponse {
+  repeated UserProfile content = 1;
+  int32 page = 2;
+  int32 size = 3;
+  bool has_next = 4;
+  optional int64 next_after_id = 5;
+}
+
+message CreatedUser {
+  UserProfile user = 1;
+  string api_key = 2;
+}
+
+message UpdateUserRequest {
+  int64 id = 1;
+  UserData data = 2;
+  optional int64 expected_version = 3;
+}

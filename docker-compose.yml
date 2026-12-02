@@ -4,6 +4,18 @@ x-room-db-user: &room-db-user ${ROOM_DB_USER:-rooms}
 x-room-db-password: &room-db-password ${ROOM_DB_PASSWORD:-rooms-local-password}
 x-booking-db-user: &booking-db-user ${BOOKING_DB_USER:-booking}
 x-booking-db-password: &booking-db-password ${BOOKING_DB_PASSWORD:-booking-local-password}
+x-user-db-user: &user-db-user ${USER_DB_USER:-users}
+x-user-db-password: &user-db-password ${USER_DB_PASSWORD:-users-local-password}
+x-app-environment: &app-environment
+  APP_LOG_LEVEL: ${APP_LOG_LEVEL:-INFO}
+  APP_SHUTDOWN_TIMEOUT: ${APP_SHUTDOWN_TIMEOUT:-15s}
+  DB_CONNECT_TIMEOUT_MS: ${DB_CONNECT_TIMEOUT_MS:-2000}
+  DB_SOCKET_TIMEOUT_SECONDS: ${DB_SOCKET_TIMEOUT_SECONDS:-5}
+  DB_TRANSACTION_TIMEOUT: ${DB_TRANSACTION_TIMEOUT:-5s}
+x-catalog-environment: &catalog-environment
+  <<: *app-environment
+  GRPC_SERVER_SHUTDOWN_TIMEOUT_SECONDS: ${GRPC_SERVER_SHUTDOWN_TIMEOUT_SECONDS:-10}
+  CATALOG_HEALTHCHECK_CONNECT_TIMEOUT_SECONDS: ${CATALOG_HEALTHCHECK_CONNECT_TIMEOUT_SECONDS:-2}
 
 services:
   db:
@@ -21,9 +33,22 @@ services:
       - ./docker/postgres:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
+      interval: ${DB_HEALTHCHECK_INTERVAL:-3s}
+      timeout: ${DB_HEALTHCHECK_TIMEOUT:-3s}
+      retries: ${HEALTHCHECK_RETRIES:-20}
+
+  users-db-init:
+    image: postgres:17-alpine
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres-local-password}
+      USER_DB_USER: *user-db-user
+      USER_DB_PASSWORD: *user-db-password
+    volumes:
+      - ./docker/users-db-init.sql:/init-users.sql:ro
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-h", "db", "-U", "postgres", "-d", "postgres", "-f", "/init-users.sql"]
+    depends_on:
+      db:
+        condition: service_healthy
 
   kafka:
     image: apache/kafka:3.9.2
@@ -48,44 +73,138 @@ services:
       - lab2_kafka_data:/var/lib/kafka/data
     healthcheck:
       test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-      start_period: 10s
+      interval: ${KAFKA_HEALTHCHECK_INTERVAL:-5s}
+      timeout: ${KAFKA_HEALTHCHECK_TIMEOUT:-5s}
+      retries: ${HEALTHCHECK_RETRIES:-20}
+      start_period: ${KAFKA_HEALTHCHECK_START_PERIOD:-10s}
 
   room-service:
     build:
       context: .
       dockerfile: room-service/Dockerfile
     environment:
-      ROOM_DB_URL: jdbc:postgresql://db:5432/rooms
+      <<: *catalog-environment
+      ROOM_DB_URL: ${ROOM_DB_URL:-jdbc:postgresql://db:5432/rooms}
       ROOM_DB_USER: *room-db-user
       ROOM_DB_PASSWORD: *room-db-password
+      ROOM_GRPC_PORT: ${ROOM_GRPC_PORT:-9090}
     depends_on:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "nc -z -w 2 127.0.0.1 9090"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
-    stop_grace_period: 20s
+      test: ["CMD-SHELL", 'nc -z -w "$$CATALOG_HEALTHCHECK_CONNECT_TIMEOUT_SECONDS" 127.0.0.1 "$$ROOM_GRPC_PORT"']
+      interval: ${CATALOG_HEALTHCHECK_INTERVAL:-3s}
+      timeout: ${CATALOG_HEALTHCHECK_TIMEOUT:-3s}
+      retries: ${HEALTHCHECK_RETRIES:-20}
+    stop_grace_period: ${CATALOG_STOP_GRACE_PERIOD:-20s}
+
+  user-service:
+    build:
+      context: .
+      dockerfile: user-service/Dockerfile
+    environment:
+      <<: *catalog-environment
+      USER_DB_URL: ${USER_DB_URL:-jdbc:postgresql://db:5432/users}
+      USER_DB_USER: *user-db-user
+      USER_DB_PASSWORD: *user-db-password
+      USER_GRPC_PORT: ${USER_GRPC_PORT:-9091}
+      USER_PAGE_SIZE: ${USER_PAGE_SIZE:-10}
+      USER_MAX_PAGE_OFFSET: ${USER_MAX_PAGE_OFFSET:-10000}
+      USER_DB_CONNECT_TIMEOUT_MS: ${USER_DB_CONNECT_TIMEOUT_MS:-750}
+      USER_DB_MAX_POOL_SIZE: ${USER_DB_MAX_POOL_SIZE:-8}
+      USER_DB_MIN_IDLE: ${USER_DB_MIN_IDLE:-1}
+      USER_DB_MAX_LIFETIME_MS: ${USER_DB_MAX_LIFETIME_MS:-1800000}
+      USER_DB_CANCEL_SIGNAL_TIMEOUT_SECONDS: ${USER_DB_CANCEL_SIGNAL_TIMEOUT_SECONDS:-1}
+      USER_DB_BUDGET_MS: ${USER_DB_BUDGET_MS:-800}
+      USER_DB_THREADS: ${USER_DB_THREADS:-7}
+      USER_RPC_THREADS: ${USER_RPC_THREADS:-4}
+      USER_RPC_QUEUE_SIZE: ${USER_RPC_QUEUE_SIZE:-128}
+      USER_MAX_CONCURRENT_CALLS: ${USER_MAX_CONCURRENT_CALLS:-32}
+      USER_GRPC_MAX_MESSAGE_BYTES: ${USER_GRPC_MAX_MESSAGE_BYTES:-8192}
+      USER_GRPC_MAX_METADATA_BYTES: ${USER_GRPC_MAX_METADATA_BYTES:-8192}
+      USER_GRPC_KEEPALIVE_SECONDS: ${USER_GRPC_KEEPALIVE_SECONDS:-60}
+      USER_GRPC_KEEPALIVE_TIMEOUT_SECONDS: ${USER_GRPC_KEEPALIVE_TIMEOUT_SECONDS:-10}
+      USER_GRPC_MAX_IDLE_SECONDS: ${USER_GRPC_MAX_IDLE_SECONDS:-300}
+      USER_GRPC_MAX_AGE_SECONDS: ${USER_GRPC_MAX_AGE_SECONDS:-3600}
+      USER_GRPC_MAX_AGE_GRACE_SECONDS: ${USER_GRPC_MAX_AGE_GRACE_SECONDS:-30}
+      USER_HEALTH_INTERVAL_MS: ${USER_HEALTH_INTERVAL_MS:-1000}
+      USER_HEALTH_PROBE_TIMEOUT_MS: ${USER_HEALTH_PROBE_TIMEOUT_MS:-2000}
+      USER_INVALID_KEY_ALERT_THRESHOLD: ${USER_INVALID_KEY_ALERT_THRESHOLD:-10}
+      USER_INVALID_KEY_ALERT_INTERVAL_MS: ${USER_INVALID_KEY_ALERT_INTERVAL_MS:-60000}
+      USER_OTLP_TRACES_ENDPOINT: ${USER_OTLP_TRACES_ENDPOINT:-}
+      USER_LOG_FORMAT: ${USER_LOG_FORMAT:-logstash}
+      USER_TLS_BOOKING_IDENTITY: ${USER_TLS_BOOKING_IDENTITY:-booking-service}
+      USER_TLS_HEALTH_IDENTITY: ${USER_TLS_HEALTH_IDENTITY:-user-health}
+      USER_TLS_CA_FILE: /run/secrets/user-ca.pem
+      USER_TLS_CERT_FILE: /run/secrets/user-server.pem
+      USER_TLS_KEY_FILE: /run/secrets/user-server-key.pem
+      USER_HEALTH_TLS_CERT_FILE: /run/secrets/user-health.pem
+      USER_HEALTH_TLS_KEY_FILE: /run/secrets/user-health-key.pem
+      USER_KEY_PEPPER_FILE: /run/secrets/user-pepper
+      USER_ADMIN_NAME: ${USER_ADMIN_NAME:-Администратор}
+      USER_ADMIN_EMAIL: ${USER_ADMIN_EMAIL:-admin@booking.local}
+      USER_ADMIN_API_KEY: ${USER_ADMIN_API_KEY:-}
+      USER_ADMIN_ROTATE_KEY: ${USER_ADMIN_ROTATE_KEY:-false}
+    secrets: [user-ca.pem, user-server.pem, user-server-key.pem, user-health.pem, user-health-key.pem, user-pepper]
+    depends_on:
+      users-db-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "java", "-jar", "/app/app.jar", "--health-check"]
+      interval: ${CATALOG_HEALTHCHECK_INTERVAL:-3s}
+      timeout: ${CATALOG_HEALTHCHECK_TIMEOUT:-3s}
+      retries: ${HEALTHCHECK_RETRIES:-20}
+    stop_grace_period: ${CATALOG_STOP_GRACE_PERIOD:-20s}
 
   booking-service:
     build:
       context: .
       dockerfile: booking-service/Dockerfile
     environment:
-      BOOKING_DB_URL: jdbc:postgresql://db:5432/booking
+      <<: *app-environment
+      SERVER_PORT: ${SERVER_PORT:-8080}
+      BOOKING_DB_URL: ${BOOKING_DB_URL:-jdbc:postgresql://db:5432/booking}
       BOOKING_DB_USER: *booking-db-user
       BOOKING_DB_PASSWORD: *booking-db-password
-      ROOM_SERVICE_HOST: room-service
-      BOOKING_OUTBOX_R2DBC_URL: ${BOOKING_OUTBOX_R2DBC_URL:-}
+      BOOKING_DB_QUERY_TIMEOUT_SECONDS: ${BOOKING_DB_QUERY_TIMEOUT_SECONDS:-5}
+      ROOM_SERVICE_HOST: ${ROOM_SERVICE_HOST:-room-service}
+      ROOM_GRPC_PORT: ${ROOM_GRPC_PORT:-9090}
+      USER_SERVICE_HOST: ${USER_SERVICE_HOST:-user-service}
+      USER_GRPC_PORT: ${USER_GRPC_PORT:-9091}
       ROOM_RPC_TIMEOUT_MS: ${ROOM_RPC_TIMEOUT_MS:-1000}
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      USER_RPC_TIMEOUT_MS: ${USER_RPC_TIMEOUT_MS:-1000}
+      USER_TLS_CA_FILE: /run/secrets/user-ca.pem
+      USER_CLIENT_TLS_CERT_FILE: /run/secrets/user-booking.pem
+      USER_CLIENT_TLS_KEY_FILE: /run/secrets/user-booking-key.pem
+      GRPC_RETRY_DELAY_MS: ${GRPC_RETRY_DELAY_MS:-100}
+      GRPC_CLIENT_SHUTDOWN_TIMEOUT_SECONDS: ${GRPC_CLIENT_SHUTDOWN_TIMEOUT_SECONDS:-3}
       APP_TIME_ZONE: ${APP_TIME_ZONE:-Europe/Moscow}
+      BOOKING_MVC_REQUEST_TIMEOUT: ${BOOKING_MVC_REQUEST_TIMEOUT:-12s}
+      BOOKING_REQUEST_PAGE_SIZE: ${BOOKING_REQUEST_PAGE_SIZE:-10}
+      BOOKING_HISTORY_PAGE_SIZE: ${BOOKING_HISTORY_PAGE_SIZE:-10}
+      BOOKING_OUTBOX_R2DBC_URL: ${BOOKING_OUTBOX_R2DBC_URL:-}
+      BOOKING_OUTBOX_BATCH_SIZE: ${BOOKING_OUTBOX_BATCH_SIZE:-32}
+      BOOKING_OUTBOX_POLL_INTERVAL_MS: ${BOOKING_OUTBOX_POLL_INTERVAL_MS:-250}
+      BOOKING_ROOM_DELETION_POLL_INTERVAL_MS: ${BOOKING_ROOM_DELETION_POLL_INTERVAL_MS:-2000}
+      BOOKING_WORKER_RETRY_DELAY_MS: ${BOOKING_WORKER_RETRY_DELAY_MS:-2000}
+      BOOKING_WORKER_SHUTDOWN_TIMEOUT_MS: ${BOOKING_WORKER_SHUTDOWN_TIMEOUT_MS:-10000}
+      BOOKING_WORKER_CANCEL_TIMEOUT_MS: ${BOOKING_WORKER_CANCEL_TIMEOUT_MS:-2000}
+      BOOKING_OUTBOX_MAX_CONNECTIONS: ${BOOKING_OUTBOX_MAX_CONNECTIONS:-2}
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+      BOOKING_KAFKA_EVENTS_TOPIC: ${BOOKING_KAFKA_EVENTS_TOPIC:-booking-events-v1}
+      BOOKING_KAFKA_HISTORY_GROUP: ${BOOKING_KAFKA_HISTORY_GROUP:-booking-history-v1}
+      BOOKING_KAFKA_TOPIC_PARTITIONS: ${BOOKING_KAFKA_TOPIC_PARTITIONS:-1}
+      BOOKING_KAFKA_TOPIC_REPLICAS: ${BOOKING_KAFKA_TOPIC_REPLICAS:-1}
+      BOOKING_KAFKA_CONSUMER_RETRY_DELAY_MS: ${BOOKING_KAFKA_CONSUMER_RETRY_DELAY_MS:-1000}
+      BOOKING_KAFKA_PRODUCER_MAX_BLOCK_MS: ${BOOKING_KAFKA_PRODUCER_MAX_BLOCK_MS:-2000}
+      BOOKING_KAFKA_PRODUCER_REQUEST_TIMEOUT_MS: ${BOOKING_KAFKA_PRODUCER_REQUEST_TIMEOUT_MS:-2500}
+      BOOKING_KAFKA_PRODUCER_DELIVERY_TIMEOUT_MS: ${BOOKING_KAFKA_PRODUCER_DELIVERY_TIMEOUT_MS:-5000}
+      BOOKING_KAFKA_ADMIN_OPERATION_TIMEOUT: ${BOOKING_KAFKA_ADMIN_OPERATION_TIMEOUT:-4s}
+      BOOKING_KAFKA_ADMIN_REQUEST_TIMEOUT_MS: ${BOOKING_KAFKA_ADMIN_REQUEST_TIMEOUT_MS:-2000}
+      BOOKING_KAFKA_ADMIN_API_TIMEOUT_MS: ${BOOKING_KAFKA_ADMIN_API_TIMEOUT_MS:-5000}
     ports:
-      - "127.0.0.1:${APP_PORT:-8080}:8080"
+      - "127.0.0.1:${APP_PORT:-8080}:${SERVER_PORT:-8080}"
+    secrets: [user-ca.pem, user-booking.pem, user-booking-key.pem]
     depends_on:
       db:
         condition: service_healthy
@@ -93,13 +212,33 @@ services:
         condition: service_healthy
       room-service:
         condition: service_healthy
+      user-service:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/rooms"]
-      interval: 5s
-      timeout: 4s
-      retries: 20
-    stop_grace_period: 60s
+      test: ["CMD-SHELL", 'wget -q -O /dev/null "http://127.0.0.1:$$SERVER_PORT/api/rooms"']
+      interval: ${BOOKING_HEALTHCHECK_INTERVAL:-5s}
+      timeout: ${BOOKING_HEALTHCHECK_TIMEOUT:-4s}
+      retries: ${HEALTHCHECK_RETRIES:-20}
+    stop_grace_period: ${BOOKING_STOP_GRACE_PERIOD:-60s}
 
 volumes:
   lab2_postgres_data:
   lab2_kafka_data:
+
+secrets:
+  user-ca.pem:
+    file: ${USER_SECURITY_DIR:-./.local/user-security}/ca.pem
+  user-server.pem:
+    file: ${USER_SECURITY_DIR:-./.local/user-security}/server.pem
+  user-server-key.pem:
+    file: ${USER_SECURITY_DIR:-./.local/user-security}/server-key.pem
+  user-health.pem:
+    file: ${USER_SECURITY_DIR:-./.local/user-security}/health.pem
+  user-health-key.pem:
+    file: ${USER_SECURITY_DIR:-./.local/user-security}/health-key.pem
+  user-booking.pem:
+    file: ${USER_SECURITY_DIR:-./.local/user-security}/booking.pem
+  user-booking-key.pem:
+    file: ${USER_SECURITY_DIR:-./.local/user-security}/booking-key.pem
+  user-pepper:
+    file: ${USER_SECURITY_DIR:-./.local/user-security}/pepper

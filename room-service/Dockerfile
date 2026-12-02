@@ -8,6 +8,7 @@ COPY gradle ./gradle
 COPY contracts/build.gradle.kts ./contracts/
 COPY room-service/build.gradle.kts ./room-service/
 COPY booking-service/build.gradle.kts ./booking-service/
+COPY user-service/build.gradle.kts ./user-service/
 COPY contracts/src ./contracts/src
 COPY room-service/src ./room-service/src
 RUN --mount=type=cache,id=kotlin-booking-gradle,target=/root/.gradle,sharing=locked \

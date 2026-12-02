@@ -20,7 +20,7 @@ class JpaBookingRepository(private val repository: SpringDataBookingRepository) 
 
     override fun create(input: BookingInput): Booking =
         repository.saveAndFlush(
-            BookingEntity(input.roomId, input.bookedBy, input.title, input.startTime, input.endTime),
+            BookingEntity(input.roomId, input.bookedBy, input.title, input.startTime, input.endTime, input.userId),
         ).toBooking()
 
     override fun existsByRoomId(roomId: Long): Boolean = repository.existsByRoomId(roomId)

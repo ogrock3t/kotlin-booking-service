@@ -76,7 +76,7 @@ class RoomCatalogClientTest {
         test: (RoomCatalogClient) -> Unit,
     ) {
         val server = NettyServerBuilder.forPort(0).addService(endpoint).build().start()
-        val client = RoomCatalogClient("localhost", server.port, timeoutMillis)
+        val client = RoomCatalogClient("localhost", server.port, timeoutMillis, retryDelayMillis = 100, shutdownTimeoutSeconds = 3)
         try {
             test(client)
         } finally {

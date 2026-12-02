@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.web.context.WebServerGracefulShutdownLifecycle
 import org.springframework.context.SmartLifecycle
 import org.springframework.stereotype.Component
@@ -18,12 +19,16 @@ import ru.booking.booking.room.RoomDeletionService
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 @Component
 class BookingBackgroundWorker(
     private val outbox: BookingOutboxPublisher,
     private val deletions: RoomDeletionService,
+    @Value("\${app.worker.outbox-poll-interval-ms}") private val outboxPollMillis: Long,
+    @Value("\${app.worker.deletion-poll-interval-ms}") private val deletionPollMillis: Long,
+    @Value("\${app.worker.retry-delay-ms}") private val retryDelayMillis: Long,
+    @Value("\${app.worker.shutdown-timeout-ms}") private val shutdownTimeoutMillis: Long,
+    @Value("\${app.worker.cancel-timeout-ms}") private val cancelTimeoutMillis: Long,
 ) : SmartLifecycle {
     private val log = LoggerFactory.getLogger(javaClass)
 
@@ -36,9 +41,9 @@ class BookingBackgroundWorker(
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         jobs =
             listOf(
-                scope.launch { work("publish booking events", 250.milliseconds, outbox::publishBatch) },
+                scope.launch { work("publish booking events", outboxPollMillis.milliseconds, outbox::publishBatch) },
                 scope.launch {
-                    work("finish room deletions", 2.seconds) {
+                    work("finish room deletions", deletionPollMillis.milliseconds) {
                         deletions.resumePending()
                         false
                     }
@@ -53,9 +58,9 @@ class BookingBackgroundWorker(
     override fun stop() {
         running = false
         runBlocking {
-            if (withTimeoutOrNull(10.seconds) { jobs.joinAll() } == null) {
+            if (withTimeoutOrNull(shutdownTimeoutMillis.milliseconds) { jobs.joinAll() } == null) {
                 jobs.forEach { it.cancel() }
-                withTimeoutOrNull(2.seconds) { jobs.joinAll() }
+                withTimeoutOrNull(cancelTimeoutMillis.milliseconds) { jobs.joinAll() }
             }
         }
     }
@@ -75,7 +80,7 @@ class BookingBackgroundWorker(
                 throw error
             } catch (error: Exception) {
                 log.warn("Failed to {}; will retry", name, error)
-                delay(2.seconds)
+                delay(retryDelayMillis.milliseconds)
             }
         }
     }

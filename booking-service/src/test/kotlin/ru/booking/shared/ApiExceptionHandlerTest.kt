@@ -28,6 +28,7 @@ import ru.booking.booking.BookingService
 import ru.booking.booking.room.RoomController
 import ru.booking.booking.room.RoomService
 import ru.booking.booking.room.RoomServiceException
+import ru.booking.booking.user.BookingAccess
 
 @WebMvcTest(controllers = [RoomController::class, BookingController::class])
 @Import(ApiExceptionHandlerTest.MockServices::class)
@@ -132,5 +133,8 @@ class ApiExceptionHandlerTest
 
             @Bean
             fun bookingService(): BookingService = mock(BookingService::class.java)
+
+            @Bean
+            fun bookingAccess(): BookingAccess = mock(BookingAccess::class.java)
         }
     }

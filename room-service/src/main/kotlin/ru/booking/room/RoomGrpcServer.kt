@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 @Component
 class RoomGrpcServer(
     @Value("\${app.grpc.port}") configuredPort: Int,
+    @Value("\${app.grpc.shutdown-timeout-seconds}") private val shutdownTimeoutSeconds: Long,
     private val endpoint: RoomGrpcEndpoint,
 ) : SmartLifecycle {
     private val log = LoggerFactory.getLogger(javaClass)
@@ -38,7 +39,7 @@ class RoomGrpcServer(
         val runningServer = server ?: return
         runningServer.shutdown()
         try {
-            if (!runningServer.awaitTermination(10, TimeUnit.SECONDS)) runningServer.shutdownNow()
+            if (!runningServer.awaitTermination(shutdownTimeoutSeconds, TimeUnit.SECONDS)) runningServer.shutdownNow()
         } catch (_: InterruptedException) {
             runningServer.shutdownNow()
             Thread.currentThread().interrupt()

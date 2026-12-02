@@ -13,6 +13,7 @@ dependencies {
     implementation(platform(libs.spring.boot.bom))
     implementation(project(":contracts"))
     implementation(libs.grpc.netty.shaded)
+    implementation(libs.opentelemetry.api)
     implementation(libs.spring.boot.starter.web)
     implementation(libs.spring.boot.starter.data.jpa)
     implementation(libs.spring.boot.starter.validation)
@@ -30,6 +31,7 @@ dependencies {
     runtimeOnly(libs.r2dbc.postgresql)
 
     testImplementation(project(":room-service"))
+    testImplementation(project(":user-service"))
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.testcontainers.junit.jupiter)
     testImplementation(libs.testcontainers.postgresql)
