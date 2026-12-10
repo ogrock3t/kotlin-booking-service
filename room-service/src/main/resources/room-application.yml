@@ -1,0 +1,30 @@
+spring:
+  main:
+    web-application-type: none
+  lifecycle:
+    timeout-per-shutdown-phase: ${APP_SHUTDOWN_TIMEOUT:15s}
+  datasource:
+    url: ${ROOM_DB_URL:jdbc:postgresql://localhost:${DB_PORT:5432}/rooms}
+    username: ${ROOM_DB_USER:booking}
+    password: ${ROOM_DB_PASSWORD}
+    hikari:
+      connection-timeout: ${DB_CONNECT_TIMEOUT_MS:2000}
+      data-source-properties:
+        socketTimeout: ${DB_SOCKET_TIMEOUT_SECONDS:5}
+  transaction:
+    default-timeout: ${DB_TRANSACTION_TIMEOUT:5s}
+  flyway:
+    locations: classpath:db/room
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+app:
+  grpc:
+    port: ${ROOM_GRPC_PORT:9090}
+    shutdown-timeout-seconds: ${GRPC_SERVER_SHUTDOWN_TIMEOUT_SECONDS:10}
+
+logging:
+  level:
+    ru.booking: ${APP_LOG_LEVEL:INFO}

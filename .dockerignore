@@ -1,7 +1,10 @@
 .git
-.gradle
-.idea
-build
-*.iml
+**/.gradle
+**/.kotlin
+**/.idea
+**/build
+**/*.iml
+**/.DS_Store
 .env
+.local
 docs

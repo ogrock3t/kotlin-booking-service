@@ -1,0 +1,103 @@
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+
+spring:
+  lifecycle:
+    timeout-per-shutdown-phase: ${APP_SHUTDOWN_TIMEOUT:15s}
+  mvc:
+    async:
+      request-timeout: ${BOOKING_MVC_REQUEST_TIMEOUT:12s}
+  datasource:
+    url: ${BOOKING_DB_URL:jdbc:postgresql://localhost:${DB_PORT:5432}/booking}
+    username: ${BOOKING_DB_USER:booking}
+    password: ${BOOKING_DB_PASSWORD}
+    hikari:
+      connection-timeout: ${DB_CONNECT_TIMEOUT_MS:2000}
+      data-source-properties:
+        socketTimeout: ${DB_SOCKET_TIMEOUT_SECONDS:5}
+  transaction:
+    default-timeout: ${DB_TRANSACTION_TIMEOUT:5s}
+  jdbc:
+    template:
+      query-timeout: ${app.db-query-timeout-seconds}s
+  flyway:
+    locations: classpath:db/booking
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:${KAFKA_PORT:9092}}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        "[enable.idempotence]": true
+        "[max.block.ms]": ${BOOKING_KAFKA_PRODUCER_MAX_BLOCK_MS:2000}
+        "[request.timeout.ms]": ${BOOKING_KAFKA_PRODUCER_REQUEST_TIMEOUT_MS:2500}
+        "[delivery.timeout.ms]": ${BOOKING_KAFKA_PRODUCER_DELIVERY_TIMEOUT_MS:5000}
+    consumer:
+      group-id: ${BOOKING_KAFKA_HISTORY_GROUP:booking-history-v1}
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        "[allow.auto.create.topics]": false
+    listener:
+      ack-mode: record
+    admin:
+      auto-create: false
+      operation-timeout: ${BOOKING_KAFKA_ADMIN_OPERATION_TIMEOUT:4s}
+      properties:
+        "[request.timeout.ms]": ${BOOKING_KAFKA_ADMIN_REQUEST_TIMEOUT_MS:2000}
+        "[default.api.timeout.ms]": ${BOOKING_KAFKA_ADMIN_API_TIMEOUT_MS:5000}
+
+springdoc:
+  paths-to-match: /api/**
+
+app:
+  time-zone: ${APP_TIME_ZONE:Europe/Moscow}
+  db-query-timeout-seconds: ${BOOKING_DB_QUERY_TIMEOUT_SECONDS:5}
+  grpc-client:
+    retry-delay-ms: ${GRPC_RETRY_DELAY_MS:100}
+    shutdown-timeout-seconds: ${GRPC_CLIENT_SHUTDOWN_TIMEOUT_SECONDS:3}
+  rooms:
+    host: ${ROOM_SERVICE_HOST:localhost}
+    port: ${ROOM_GRPC_PORT:9090}
+    timeout-ms: ${ROOM_RPC_TIMEOUT_MS:1000}
+  users:
+    host: ${USER_SERVICE_HOST:localhost}
+    port: ${USER_GRPC_PORT:9091}
+    timeout-ms: ${USER_RPC_TIMEOUT_MS:1000}
+    tls:
+      ca-file: ${USER_TLS_CA_FILE:.local/user-security/ca.pem}
+      certificate-file: ${USER_CLIENT_TLS_CERT_FILE:.local/user-security/booking.pem}
+      private-key-file: ${USER_CLIENT_TLS_KEY_FILE:.local/user-security/booking-key.pem}
+  kafka:
+    booking-events-topic: ${BOOKING_KAFKA_EVENTS_TOPIC:booking-events-v1}
+    partitions: ${BOOKING_KAFKA_TOPIC_PARTITIONS:1}
+    replicas: ${BOOKING_KAFKA_TOPIC_REPLICAS:1}
+    consumer-retry-delay-ms: ${BOOKING_KAFKA_CONSUMER_RETRY_DELAY_MS:1000}
+  pagination:
+    request-page-size: ${BOOKING_REQUEST_PAGE_SIZE:10}
+    history-page-size: ${BOOKING_HISTORY_PAGE_SIZE:10}
+  outbox:
+    r2dbc-url: ${BOOKING_OUTBOX_R2DBC_URL:}
+    batch-size: ${BOOKING_OUTBOX_BATCH_SIZE:32}
+    max-connections: ${BOOKING_OUTBOX_MAX_CONNECTIONS:2}
+  worker:
+    outbox-poll-interval-ms: ${BOOKING_OUTBOX_POLL_INTERVAL_MS:250}
+    deletion-poll-interval-ms: ${BOOKING_ROOM_DELETION_POLL_INTERVAL_MS:2000}
+    retry-delay-ms: ${BOOKING_WORKER_RETRY_DELAY_MS:2000}
+    shutdown-timeout-ms: ${BOOKING_WORKER_SHUTDOWN_TIMEOUT_MS:10000}
+    cancel-timeout-ms: ${BOOKING_WORKER_CANCEL_TIMEOUT_MS:2000}
+
+logging:
+  level:
+    ru.booking: ${APP_LOG_LEVEL:INFO}

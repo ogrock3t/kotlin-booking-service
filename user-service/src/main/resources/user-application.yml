@@ -1,0 +1,63 @@
+spring:
+  main:
+    web-application-type: none
+  lifecycle:
+    timeout-per-shutdown-phase: ${APP_SHUTDOWN_TIMEOUT:15s}
+  datasource:
+    url: ${USER_DB_URL:jdbc:postgresql://localhost:${DB_PORT:5432}/users}
+    username: ${USER_DB_USER:users}
+    password: ${USER_DB_PASSWORD}
+    hikari:
+      connection-timeout: ${USER_DB_CONNECT_TIMEOUT_MS:750}
+      maximum-pool-size: ${USER_DB_MAX_POOL_SIZE:8}
+      minimum-idle: ${USER_DB_MIN_IDLE:1}
+      max-lifetime: ${USER_DB_MAX_LIFETIME_MS:1800000}
+      data-source-properties:
+        socketTimeout: ${DB_SOCKET_TIMEOUT_SECONDS:5}
+        cancelSignalTimeout: ${USER_DB_CANCEL_SIGNAL_TIMEOUT_SECONDS:1}
+  transaction:
+    default-timeout: ${DB_TRANSACTION_TIMEOUT:5s}
+  flyway:
+    locations: classpath:db/user
+
+app:
+  user:
+    grpc-port: ${USER_GRPC_PORT:9091}
+    grpc-shutdown-timeout-seconds: ${GRPC_SERVER_SHUTDOWN_TIMEOUT_SECONDS:10}
+    page-size: ${USER_PAGE_SIZE:10}
+    max-page-offset: ${USER_MAX_PAGE_OFFSET:10000}
+    db-budget-millis: ${USER_DB_BUDGET_MS:800}
+    db-threads: ${USER_DB_THREADS:7}
+    rpc-threads: ${USER_RPC_THREADS:4}
+    rpc-queue-size: ${USER_RPC_QUEUE_SIZE:128}
+    max-concurrent-calls-per-connection: ${USER_MAX_CONCURRENT_CALLS:32}
+    max-inbound-message-bytes: ${USER_GRPC_MAX_MESSAGE_BYTES:8192}
+    max-inbound-metadata-bytes: ${USER_GRPC_MAX_METADATA_BYTES:8192}
+    keep-alive-seconds: ${USER_GRPC_KEEPALIVE_SECONDS:60}
+    keep-alive-timeout-seconds: ${USER_GRPC_KEEPALIVE_TIMEOUT_SECONDS:10}
+    max-connection-idle-seconds: ${USER_GRPC_MAX_IDLE_SECONDS:300}
+    max-connection-age-seconds: ${USER_GRPC_MAX_AGE_SECONDS:3600}
+    max-connection-age-grace-seconds: ${USER_GRPC_MAX_AGE_GRACE_SECONDS:30}
+    health-interval-millis: ${USER_HEALTH_INTERVAL_MS:1000}
+    invalid-key-alert-threshold: ${USER_INVALID_KEY_ALERT_THRESHOLD:10}
+    invalid-key-alert-interval-millis: ${USER_INVALID_KEY_ALERT_INTERVAL_MS:60000}
+    otlp-traces-endpoint: ${USER_OTLP_TRACES_ENDPOINT:}
+    pepper-file: ${USER_KEY_PEPPER_FILE:.local/user-security/pepper}
+    tls:
+      ca-file: ${USER_TLS_CA_FILE:.local/user-security/ca.pem}
+      certificate-file: ${USER_TLS_CERT_FILE:.local/user-security/server.pem}
+      private-key-file: ${USER_TLS_KEY_FILE:.local/user-security/server-key.pem}
+      booking-identity: ${USER_TLS_BOOKING_IDENTITY:booking-service}
+      health-identity: ${USER_TLS_HEALTH_IDENTITY:user-health}
+    bootstrap:
+      name: ${USER_ADMIN_NAME:Администратор}
+      email: ${USER_ADMIN_EMAIL:admin@booking.local}
+      api-key: ${USER_ADMIN_API_KEY:}
+      rotate-admin-key: ${USER_ADMIN_ROTATE_KEY:false}
+
+logging:
+  level:
+    ru.booking: ${APP_LOG_LEVEL:INFO}
+  structured:
+    format:
+      console: ${USER_LOG_FORMAT:logstash}
