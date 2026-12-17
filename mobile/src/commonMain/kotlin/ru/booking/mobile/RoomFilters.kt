@@ -40,9 +40,9 @@ internal fun RoomFilters(
         val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            apple.Toggle("Свободно", free, true, Modifier.weight(0.39f).height(44.dp * scale)) { toggleFree() }
+            apple.Toggle("Свободно", free, true, Modifier.weight(0.37f).height(44.dp * scale)) { toggleFree() }
             apple.Action(if (seats == 0) "Места" else "От $seats", if (seats > 0) "activeFilter" else "filter", true,
-                Modifier.weight(0.23f).height(44.dp * scale)) { showSeats = true }
+                Modifier.weight(0.25f).height(44.dp * scale)) { showSeats = true }
             if (hasEquipment) apple.Action(equipmentLabel, if (equipment.isNotEmpty()) "activeFilter" else "filter", true,
                 Modifier.weight(0.38f).height(44.dp * scale)) { showEquipment = true }
         }

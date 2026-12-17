@@ -27,50 +27,38 @@ final class NativeComponents: NSObject, IosNativeFactory {
     }
     func action(title: String, style: String, click: @escaping () -> Void) -> UIButton {
         if style == "row" { return BookingValueButton(title: title, click: click) }
+        if style == "filter" || style == "activeFilter" {
+            return BookingFilterButton(title: title, active: style == "activeFilter", click: click)
+        }
         let primary = style == "primary" || style == "selectedDay"
-        let tinted = style == "secondary" || style == "activeFilter"
-        var config: UIButton.Configuration = primary ? .filled() : tinted ? .tinted() : style == "filter" ? .gray() : .plain()
+        let tinted = style == "secondary"
+        var config: UIButton.Configuration = primary ? .filled() : tinted ? .tinted() : .plain()
         config.title = title
         config.cornerStyle = style.contains("Day") || style == "day" ? .medium : .capsule
         config.baseBackgroundColor = accent
-        let filter = style == "filter" || style == "activeFilter"
-        if filter {
-            config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
-            config.background.backgroundColor = style == "activeFilter" ? accent.withAlphaComponent(0.12) : .clear
-            config.background.strokeColor = style == "activeFilter" ? accent.withAlphaComponent(0.45) : .separator
-            config.background.strokeWidth = 1
-        }
         config.baseForegroundColor = primary ? bookingBackground : style == "destructive" ? .systemRed : accent
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var attributes = incoming
-            attributes.font = filter ? UIFont.systemFont(ofSize: 15) : UIFont.preferredFont(forTextStyle: primary ? .headline : .body)
+            attributes.font = UIFont.preferredFont(forTextStyle: primary ? .headline : .body)
             return attributes
-        }
-        if style == "filter" || style == "activeFilter" {
-            config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption1))
-            config.imagePlacement = .trailing
-            config.imagePadding = 4
         }
         let button = UIButton(configuration: config, primaryAction: UIAction { _ in _ = click() })
         button.tintColor = style == "destructive" ? .systemRed : accent
-        button.titleLabel?.numberOfLines = style == "filter" || style == "activeFilter" ? 1 : 0
+        button.titleLabel?.numberOfLines = 0
         button.titleLabel?.adjustsFontForContentSizeCategory = true
-        if filter {
-            button.titleLabel?.adjustsFontSizeToFitWidth = true
-            button.titleLabel?.minimumScaleFactor = 0.65
-        }
         button.configuration?.titleAlignment = .center
         return button
     }
 
     func actionWidth(title: String, style: String) -> Double {
-        if style == "row" { return 0 }
+        if style == "row" || style == "filter" || style == "activeFilter" { return 0 }
         let button = action(title: title, style: style, click: {})
         return Double(ceil(button.sizeThatFits(CGSize(width: 10_000, height: 10_000)).width) + 2)
     }
 
     func updateAction(button: UIButton, title: String, enabled: Bool) {
         if let row = button as? BookingValueButton { row.update(title: title) }
+        else if let filter = button as? BookingFilterButton { filter.update(title: title) }
         else { var config = button.configuration; config?.title = title; button.configuration = config }
         button.isEnabled = enabled
     }
@@ -427,6 +415,71 @@ private final class BookingPhotoPage: UIViewController, UIScrollViewDelegate {
     deinit { task?.cancel() }
 }
 
+
+private final class BookingFilterChevron: UIView {
+    private let stroke = CAShapeLayer()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        stroke.fillColor = UIColor.clear.cgColor
+        stroke.lineWidth = 1.5; stroke.lineCap = .round; stroke.lineJoin = .round
+        layer.addSublayer(stroke)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 1, y: 2))
+        path.addLine(to: CGPoint(x: bounds.midX, y: bounds.height - 3))
+        path.addLine(to: CGPoint(x: bounds.width - 1, y: 2))
+        stroke.frame = bounds; stroke.path = path.cgPath
+        stroke.strokeColor = UIColor.label.resolvedColor(with: traitCollection).cgColor
+    }
+}
+
+// A dedicated label keeps UIKit configuration updates from re-enabling title wrapping.
+private final class BookingFilterButton: UIButton {
+    private let active: Bool
+    private let caption = UILabel()
+    private let chevron = BookingFilterChevron()
+    init(title: String, active: Bool, click: @escaping () -> Void) {
+        self.active = active
+        super.init(frame: .zero)
+        backgroundColor = active ? accent.withAlphaComponent(0.12) : .clear
+        layer.borderWidth = 1
+        caption.textColor = .label
+        caption.font = .systemFont(ofSize: 15)
+        caption.numberOfLines = 1
+        caption.lineBreakMode = .byClipping
+        caption.adjustsFontSizeToFitWidth = true
+        caption.minimumScaleFactor = 0.6
+        caption.textAlignment = .center
+        caption.isAccessibilityElement = false
+        let stack = UIStackView(arrangedSubviews: [caption, chevron])
+        stack.spacing = 5; stack.alignment = .center; stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false; addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevron.widthAnchor.constraint(equalToConstant: 12), chevron.heightAnchor.constraint(equalToConstant: 10)
+        ])
+        layer.borderColor = (active ? accent.withAlphaComponent(0.45) : UIColor.separator).cgColor
+        addAction(UIAction { _ in click() }, for: .touchUpInside)
+        update(title: title)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
+        layer.borderColor = (active ? accent.withAlphaComponent(0.45) : UIColor.separator).resolvedColor(with: traitCollection).cgColor
+    }
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        setNeedsLayout()
+    }
+    func update(title: String) { caption.text = title; accessibilityLabel = title }
+    override var isHighlighted: Bool { didSet { alpha = isHighlighted ? 0.6 : 1 } }
+}
 
 private final class BookingValueButton: UIButton {
     private let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
