@@ -11,8 +11,7 @@ COPY booking-service/build.gradle.kts ./booking-service/
 COPY user-service/build.gradle.kts ./user-service/
 COPY contracts/src ./contracts/src
 COPY user-service/src ./user-service/src
-RUN --mount=type=cache,id=kotlin-booking-gradle,target=/root/.gradle,sharing=locked \
-    ./gradlew --no-daemon :user-service:bootJar
+RUN ./gradlew --no-daemon :user-service:bootJar
 RUN java -Djarmode=tools -jar user-service/build/libs/app.jar extract --layers --destination /app/extracted
 
 FROM eclipse-temurin:21-jre-jammy@sha256:f7031449f162393df65bb6337a5b91da32ea662eb4bb9c278d9007c6ea5c6142 AS runtime
