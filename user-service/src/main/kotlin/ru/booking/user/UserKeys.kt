@@ -24,6 +24,10 @@ class UserKeys(settings: UserSettings) {
 
     fun newKey(): String = encode(ByteArray(32).also(random.get()::nextBytes))
 
+    fun newSession(): String = encode(ByteArray(32).also(random.get()::nextBytes), SESSION_PREFIX)
+
+    fun isSession(key: String) = key.startsWith(SESSION_PREFIX)
+
     fun enrollmentKey(id: UUID): String = encode(sign("enrollment", id.toString()))
 
     fun profileFingerprint(data: ProfileData): ByteArray = sign("profile", "${data.name}\u0000${data.email}")
@@ -37,5 +41,10 @@ class UserKeys(settings: UserSettings) {
         text: String,
     ): ByteArray = mac.get().doFinal("$purpose\u0000$text".toByteArray())
 
-    private fun encode(bytes: ByteArray): String = "bk_u_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    private fun encode(bytes: ByteArray, prefix: String = "bk_u_"): String =
+        prefix + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+
+    private companion object {
+        const val SESSION_PREFIX = "bk_s_"
+    }
 }

@@ -34,6 +34,8 @@ data class UserSettings(
     @field:NotBlank val pepperFile: String,
     @field:Valid val tls: Tls,
     val bootstrap: Bootstrap,
+    val demoAdminEmail: String = "",
+    val demoClientEmail: String = "",
 ) {
     data class Tls(
         @field:NotBlank val caFile: String,

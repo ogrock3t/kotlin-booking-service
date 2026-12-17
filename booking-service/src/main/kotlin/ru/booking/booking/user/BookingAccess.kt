@@ -6,7 +6,7 @@ import ru.booking.contract.users.v1.UserRole
 
 const val USER_API_KEY_SCHEME = "bookingApiKey"
 
-class UnauthenticatedException : RuntimeException("A valid API key is required")
+class UnauthenticatedException(message: String = "A valid bearer token is required") : RuntimeException(message)
 
 class ForbiddenException : RuntimeException("You do not have permission to perform this operation")
 

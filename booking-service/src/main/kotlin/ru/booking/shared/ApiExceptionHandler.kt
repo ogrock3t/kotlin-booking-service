@@ -13,6 +13,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import ru.booking.booking.BookingOverlapException
 import ru.booking.booking.room.RoomServiceException
 import ru.booking.booking.user.ForbiddenException
 import ru.booking.booking.user.UnauthenticatedException
@@ -27,6 +28,10 @@ class ApiExceptionHandler {
 
     @ExceptionHandler(ConflictException::class)
     fun conflict(error: ConflictException) = response(HttpStatus.CONFLICT, error.message!!)
+
+    @ExceptionHandler(BookingOverlapException::class)
+    fun overlap(error: BookingOverlapException) =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(mapOf("message" to error.message, "conflicts" to error.conflicts))
 
     @ExceptionHandler(ValidationException::class)
     fun invalid(error: ValidationException) = response(HttpStatus.BAD_REQUEST, error.message!!)

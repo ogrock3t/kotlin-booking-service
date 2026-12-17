@@ -3,7 +3,7 @@ package ru.booking.booking.request
 import java.time.Instant
 import java.time.LocalDateTime
 
-enum class BookingRequestStatus { PENDING, APPROVED }
+enum class BookingRequestStatus { PENDING, APPROVED, CANCELLED }
 
 data class BookingApprovalRequest(
     val id: Long,
@@ -16,6 +16,7 @@ data class BookingApprovalRequest(
     val bookingId: Long?,
     val approvedBy: Long?,
     val approvedAt: Instant?,
+    val cancellationReason: String?,
 )
 
 data class BookingRequestPage(val content: List<BookingApprovalRequest>, val page: Int, val size: Int, val hasNext: Boolean)

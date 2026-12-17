@@ -11,6 +11,7 @@ import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
@@ -20,6 +21,8 @@ import ru.booking.booking.BookingRequest
 import ru.booking.booking.user.BookingAccess
 import ru.booking.booking.user.USER_API_KEY_SCHEME
 import java.net.URI
+
+data class CancelBookingRequest(val reason: String? = null)
 
 @RestController
 @RequestMapping("/api/booking-requests")
@@ -58,4 +61,12 @@ class BookingRequestController(private val service: BookingRequestService, priva
         @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) @Parameter(hidden = true) authorization: String?,
         @PathVariable id: Long,
     ): BookingApprovalRequest = service.approve(access.authenticate(authorization), id)
+
+    @PutMapping("/{id}/cancel")
+    @Operation(summary = "Отменить заявку и связанную бронь")
+    suspend fun cancel(
+        @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) @Parameter(hidden = true) authorization: String?,
+        @PathVariable id: Long,
+        @RequestBody(required = false) request: CancelBookingRequest?,
+    ): BookingApprovalRequest = service.cancel(access.authenticate(authorization), id, request?.reason)
 }

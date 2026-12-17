@@ -145,6 +145,8 @@ services:
       USER_ADMIN_EMAIL: ${USER_ADMIN_EMAIL:-admin@booking.local}
       USER_ADMIN_API_KEY: ${USER_ADMIN_API_KEY:-}
       USER_ADMIN_ROTATE_KEY: ${USER_ADMIN_ROTATE_KEY:-false}
+      USER_DEMO_ADMIN_EMAIL: ${USER_DEMO_ADMIN_EMAIL:-}
+      USER_DEMO_CLIENT_EMAIL: ${USER_DEMO_CLIENT_EMAIL:-}
     secrets: [user-ca.pem, user-server.pem, user-server-key.pem, user-health.pem, user-health-key.pem, user-pepper]
     depends_on:
       users-db-init:
@@ -203,7 +205,7 @@ services:
       BOOKING_KAFKA_ADMIN_REQUEST_TIMEOUT_MS: ${BOOKING_KAFKA_ADMIN_REQUEST_TIMEOUT_MS:-2000}
       BOOKING_KAFKA_ADMIN_API_TIMEOUT_MS: ${BOOKING_KAFKA_ADMIN_API_TIMEOUT_MS:-5000}
     ports:
-      - "127.0.0.1:${APP_PORT:-8080}:${SERVER_PORT:-8080}"
+      - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_PORT:-8080}:${SERVER_PORT:-8080}"
     secrets: [user-ca.pem, user-booking.pem, user-booking-key.pem]
     depends_on:
       db:

@@ -74,6 +74,8 @@ class UserServiceTest {
         `when`(settings.pepperFile).thenReturn(pepper.toString())
         `when`(settings.pageSize).thenReturn(10)
         `when`(settings.maxPageOffset).thenReturn(10_000)
+        `when`(settings.demoAdminEmail).thenReturn("")
+        `when`(settings.demoClientEmail).thenReturn("")
         val keys = UserKeys(settings)
         Validation.buildDefaultValidatorFactory().use { factory ->
             test(UserService(repository, database, keys, factory.validator, settings), keys)

@@ -32,6 +32,8 @@ import org.testcontainers.junit.jupiter.Container
 import org.testcontainers.junit.jupiter.Testcontainers
 import ru.booking.contract.users.v1.ListUsersRequest
 import ru.booking.contract.users.v1.ResolveActorRequest
+import ru.booking.contract.users.v1.SetPasswordRequest
+import ru.booking.contract.users.v1.SignInRequest
 import ru.booking.contract.users.v1.UpdateUserRequest
 import ru.booking.contract.users.v1.UserCatalogGrpc
 import ru.booking.contract.users.v1.UserCatalogGrpcKt.UserCatalogCoroutineStub
@@ -90,7 +92,7 @@ class UserServiceIntegrationTest {
 
     @BeforeEach
     fun resetUsers() {
-        jdbc.execute("TRUNCATE users")
+        jdbc.execute("TRUNCATE users, user_sessions")
     }
 
     @AfterAll
@@ -174,6 +176,31 @@ class UserServiceIntegrationTest {
             status(Status.Code.UNAUTHENTICATED) { stub.resolveActor(key(rotated.apiKey)) }
             status(Status.Code.NOT_FOUND) { stub.getUser(UserId.newBuilder().setId(Long.MAX_VALUE).build()) }
         }
+    }
+
+    @Test
+    fun `password sign in issues a session for the profile and changing it invalidates that session`() = runBlocking {
+        val created = stub.createUser(data("Mobile user", "mobile@example.com"))
+        val login = SignInRequest.newBuilder().setLogin(" MOBILE@example.com ").setPassword("Local test password").build()
+        val password = SetPasswordRequest.newBuilder().setId(created.user.id)
+
+        status(Status.Code.UNAUTHENTICATED) { stub.signIn(login) }
+        status(Status.Code.INVALID_ARGUMENT) { stub.setPassword(password.setPassword("client").build()) }
+        stub.setPassword(password.setPassword(login.password).build())
+        val session = stub.signIn(login)
+        assertEquals(created.user.id, session.actor.id)
+        assertEquals(session.actor, stub.resolveActor(key(session.token)))
+        status(Status.Code.UNAUTHENTICATED) { stub.signIn(login.toBuilder().setPassword("Incorrect password").build()) }
+
+        val replacement = "New local test password"
+        stub.setPassword(password.setPassword(replacement).build())
+        status(Status.Code.UNAUTHENTICATED) { stub.resolveActor(key(session.token)) }
+        assertEquals(session.actor, stub.resolveActor(key(created.apiKey)))
+        status(Status.Code.UNAUTHENTICATED) { stub.signIn(login) }
+
+        val newSession = stub.signIn(login.toBuilder().setPassword(replacement).build())
+        jdbc.update("UPDATE user_sessions SET expires_at = now()")
+        status(Status.Code.UNAUTHENTICATED) { stub.resolveActor(key(newSession.token)) }
     }
 
     @Test

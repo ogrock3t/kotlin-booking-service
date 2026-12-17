@@ -99,10 +99,14 @@ class BookingApiIntegrationTest
                     "/api/bookings/history" to setOf("get"),
                     "/api/users" to setOf("get", "post"),
                     "/api/users/{id}" to setOf("get", "put", "delete"),
+                    "/api/users/me" to setOf("get"),
+                    "/api/users/{id}/password" to setOf("put"),
+                    "/api/auth/login" to setOf("post"),
                     "/api/users/{id}/api-key/rotate" to setOf("post"),
                     "/api/booking-requests" to setOf("get", "post"),
                     "/api/booking-requests/{id}" to setOf("get"),
                     "/api/booking-requests/{id}/approve" to setOf("post"),
+                    "/api/booking-requests/{id}/cancel" to setOf("put"),
                 )
             assertEquals(operations.keys, paths.fieldNames().asSequence().toSet())
             operations.forEach { (path, methods) ->
@@ -349,6 +353,12 @@ class BookingApiIntegrationTest
             val participant = createParticipant()
             val other = createParticipant()
             val slot = input(createRoom())
+            assertEquals(HttpStatus.UNAUTHORIZED, get("/api/users/me").statusCode)
+            val current = body(get("/api/users/me", participant.key))
+            assertEquals(participant.id, current["id"].asLong())
+            assertEquals("Участник", current["name"].asText())
+            assertEquals("PARTICIPANT", current["role"].asText())
+            assertEquals("ADMIN", body(get("/api/users/me", ADMIN_KEY))["role"].asText())
             assertEquals(HttpStatus.UNAUTHORIZED, postRequest(slot, null).statusCode)
             assertEquals(HttpStatus.UNAUTHORIZED, postRequest(slot, "invalid-api-key-0000000000000000000").statusCode)
             assertEquals(
@@ -385,8 +395,33 @@ class BookingApiIntegrationTest
 
             assertEquals(HttpStatus.FORBIDDEN, delete("/api/bookings/$bookingId", other.key).statusCode)
             assertEquals(HttpStatus.NO_CONTENT, delete("/api/bookings/$bookingId", participant.key).statusCode)
-            assertEquals(bookingId, body(approve(requestId))["bookingId"].asLong())
+            assertEquals(HttpStatus.CONFLICT, approve(requestId).statusCode)
+            assertEquals("CANCELLED", body(get(path, participant.key))["status"].asText())
             awaitHistory(bookingId, "CANCELLED")
+        }
+
+        @Test
+        fun `admin cancellation keeps an optional reason and releases an approved slot`() {
+            val participant = createParticipant()
+            val slot = input(createRoom())
+            val pendingId = body(postRequest(slot, participant.key))["id"].asLong()
+            val pending = "/api/booking-requests/$pendingId/cancel"
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, pending, apiKey = participant.key).statusCode)
+            assertEquals("CANCELLED", body(request(HttpMethod.PUT, pending))["status"].asText())
+
+            val approvedId = body(postRequest(slot, participant.key))["id"].asLong()
+            val bookingId = body(approve(approvedId))["bookingId"].asLong()
+            val conflict = postRequest(slot, participant.key)
+            assertEquals(HttpStatus.CONFLICT, conflict.statusCode)
+            assertEquals(1, body(conflict)["conflicts"].size())
+
+            val cancelPath = "/api/booking-requests/$approvedId/cancel"
+            val cancelled = body(request(HttpMethod.PUT, cancelPath, """{"reason":"Перенос встречи"}"""))
+            assertEquals("CANCELLED", cancelled["status"].asText())
+            assertEquals("Перенос встречи", cancelled["cancellationReason"].asText())
+            assertEquals(cancelled, body(request(HttpMethod.PUT, cancelPath)))
+            assertEquals(HttpStatus.NOT_FOUND, get("/api/bookings/$bookingId").statusCode)
+            assertEquals(HttpStatus.CREATED, createBooking(slot).statusCode)
         }
 
         @Test

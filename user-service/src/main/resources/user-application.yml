@@ -49,6 +49,8 @@ app:
       private-key-file: ${USER_TLS_KEY_FILE:.local/user-security/server-key.pem}
       booking-identity: ${USER_TLS_BOOKING_IDENTITY:booking-service}
       health-identity: ${USER_TLS_HEALTH_IDENTITY:user-health}
+    demo-admin-email: ${USER_DEMO_ADMIN_EMAIL:}
+    demo-client-email: ${USER_DEMO_CLIENT_EMAIL:}
     bootstrap:
       name: ${USER_ADMIN_NAME:Администратор}
       email: ${USER_ADMIN_EMAIL:admin@booking.local}

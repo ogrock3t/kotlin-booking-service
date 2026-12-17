@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import ru.booking.contract.users.v1.Actor
 import ru.booking.contract.users.v1.UserData
 import ru.booking.contract.users.v1.UserProfile
 import ru.booking.contract.users.v1.UserRole
@@ -34,9 +35,34 @@ data class UserUpdateBody(val name: String, val email: String, val version: Long
 
 data class UserResponse(val id: Long, val name: String, val email: String, val role: UserRole, val active: Boolean, val version: Long)
 
+data class CurrentUserResponse(val id: Long, val name: String, val role: UserRole)
+
+class PasswordBody(val password: String)
+
+class SignInBody(val login: String, val password: String)
+
+class SignInResponse(val actor: CurrentUserResponse, val token: String)
+
 class CreatedUserResponse(val user: UserResponse, val apiKey: String)
 
 data class UserPage(val content: List<UserResponse>, val page: Int, val size: Int, val hasNext: Boolean, val nextAfterId: Long?)
+
+@RestController
+@RequestMapping("/api/auth")
+@Tag(name = "Вход")
+class SignInController(private val users: UserCatalogClient) {
+    @PostMapping("/login")
+    suspend fun login(@RequestBody request: SignInBody): ResponseEntity<SignInResponse> {
+        val result =
+            try {
+                users.login(request.login, request.password)
+            } catch (_: UnauthenticatedException) {
+                throw UnauthenticatedException("Invalid login or password")
+            }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .body(SignInResponse(result.actor.toResponse(), result.token))
+    }
+}
 
 @RestController
 @RequestMapping("/api/users")
@@ -55,6 +81,27 @@ class UserController(private val users: UserCatalogClient, private val access: B
         return ResponseEntity.created(URI.create("/api/users/${created.user.id}"))
             .cacheControl(CacheControl.noStore())
             .body(CreatedUserResponse(created.user.toResponse(), created.apiKey))
+    }
+
+    @GetMapping("/me")
+    suspend fun currentUser(
+        @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) @Parameter(hidden = true) authorization: String?,
+    ): ResponseEntity<CurrentUserResponse> {
+        val actor = access.authenticate(authorization)
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(actor.toResponse())
+    }
+
+    @PutMapping("/{id}/password")
+    suspend fun setPassword(
+        @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) @Parameter(hidden = true) authorization: String?,
+        @PathVariable id: Long,
+        @RequestBody request: PasswordBody,
+    ): ResponseEntity<Void> {
+        val actor = access.authenticate(authorization)
+        if (id <= 0) throw ValidationException("User ID must be positive")
+        actor.requireOwnerOrAdmin(id)
+        users.changePassword(id, request.password)
+        return ResponseEntity.noContent().build()
     }
 
     @GetMapping("/{id}")
@@ -118,3 +165,5 @@ class UserController(private val users: UserCatalogClient, private val access: B
 
     private fun UserProfile.toResponse() = UserResponse(id, name, email, role, active, version)
 }
+
+private fun Actor.toResponse() = CurrentUserResponse(id, name, role)

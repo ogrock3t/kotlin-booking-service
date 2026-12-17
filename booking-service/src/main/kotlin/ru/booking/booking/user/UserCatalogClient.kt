@@ -17,6 +17,9 @@ import ru.booking.contract.users.v1.CreatedUser
 import ru.booking.contract.users.v1.ListUsersRequest
 import ru.booking.contract.users.v1.ListUsersResponse
 import ru.booking.contract.users.v1.ResolveActorRequest
+import ru.booking.contract.users.v1.SetPasswordRequest
+import ru.booking.contract.users.v1.SignInRequest
+import ru.booking.contract.users.v1.SignedIn
 import ru.booking.contract.users.v1.UpdateUserRequest
 import ru.booking.contract.users.v1.UserCatalogGrpcKt.UserCatalogCoroutineStub
 import ru.booking.contract.users.v1.UserData
@@ -50,6 +53,13 @@ class UserCatalogClient(
 
     suspend fun authenticate(apiKey: String): Actor =
         call(retry = true) { resolveActor(ResolveActorRequest.newBuilder().setApiKey(apiKey).build()) }
+
+    suspend fun login(login: String, password: String): SignedIn =
+        call(retry = false) { signIn(SignInRequest.newBuilder().setLogin(login).setPassword(password).build()) }
+
+    suspend fun changePassword(id: Long, password: String) {
+        call(retry = false) { setPassword(SetPasswordRequest.newBuilder().setId(id).setPassword(password).build()) }
+    }
 
     suspend fun findById(id: Long): UserProfile = call(retry = true) { getUser(userId(id)) }
 

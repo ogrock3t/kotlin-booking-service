@@ -24,6 +24,7 @@ class BookingRequestRepository(private val jdbc: JdbcClient) {
                 bookingId = row.getObject("booking_id", Long::class.javaObjectType),
                 approvedBy = row.getObject("approved_by", Long::class.javaObjectType),
                 approvedAt = row.getObject("approved_at", OffsetDateTime::class.java)?.toInstant(),
+                cancellationReason = row.getString("cancellation_reason"),
             )
         }
 
@@ -64,6 +65,19 @@ class BookingRequestRepository(private val jdbc: JdbcClient) {
         val query = jdbc.sql("SELECT * FROM booking_requests $where ORDER BY id DESC LIMIT :limit OFFSET :offset")
         if (userId != null) query.param("userId", userId)
         return query.param("limit", limit).param("offset", offset).query(requestMapper).list()
+    }
+
+    fun cancel(id: Long, reason: String?): BookingApprovalRequest =
+        jdbc.sql(
+            """
+            UPDATE booking_requests SET status = 'CANCELLED', cancellation_reason = :reason
+            WHERE id = :id RETURNING *
+            """.trimIndent(),
+        ).param("id", id).param("reason", reason, java.sql.Types.VARCHAR).query(requestMapper).single()
+
+    fun cancelByBooking(bookingId: Long) {
+        jdbc.sql("UPDATE booking_requests SET status = 'CANCELLED' WHERE booking_id = :id AND status = 'APPROVED'")
+            .param("id", bookingId).update()
     }
 
     fun approve(

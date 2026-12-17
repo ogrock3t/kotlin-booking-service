@@ -25,6 +25,8 @@ enum class BootstrapResult { CREATED, EXISTING, MISSING_KEY, EMAIL_IN_USE }
 
 class DuplicateEmailException : RuntimeException("Email is already in use")
 
+class UserSession(val user: User, val token: String)
+
 @Service
 class UserService(
     private val repository: UserRepository,
@@ -33,6 +35,12 @@ class UserService(
     private val validator: Validator,
     private val settings: UserSettings,
 ) {
+    private val passwords = UserPasswords()
+    private val demoAccounts = mapOf(
+        "admin" to (canonicalEmail(settings.demoAdminEmail) to ProfileRole.ADMIN),
+        "client" to (canonicalEmail(settings.demoClientEmail) to ProfileRole.PARTICIPANT),
+    ).filterValues { (email, _) -> email.isNotEmpty() }
+
     fun find(id: Long): User {
         requireId(id)
         return database.read { requireUser(id) }
@@ -41,6 +49,9 @@ class UserService(
     fun findByKey(apiKey: String): User? {
         if (!keys.valid(apiKey)) return null
         val hash = keys.hash(apiKey)
+        if (keys.isSession(apiKey)) {
+            database.read { repository.findBySession(hash) }?.let { return it }
+        }
         val legacyHash = keys.legacyHash(apiKey)
         val (user, legacy) =
             database.read {
@@ -51,6 +62,46 @@ class UserService(
         if (!legacy) return user
         return database.write {
             repository.migrateActiveKey(legacyHash, hash) ?: repository.findActiveByKeyHash(hash, 2)
+        }
+    }
+
+    fun signIn(login: String, password: String): UserSession? {
+        val name = canonicalEmail(login)
+        val demo = demoAccounts[name]
+        val email = demo?.first ?: name
+        if (email.length !in 1..254 || (!isRegularPassword(password) && (demo == null || name != password))) return null
+        val digest = database.read { repository.passwordDigest(email) }
+        if (!passwords.matches(password, digest) || digest == null) return null
+        return database.write {
+            // Serialize issuance with password changes, email changes and deactivation.
+            val user = repository.lockByEmail(email) ?: return@write null
+            if (!user.active || user.role == ProfileRole.UNKNOWN ||
+                (demo != null && user.role != demo.second) ||
+                !MessageDigest.isEqual(digest, repository.passwordDigest(email))
+            ) {
+                return@write null
+            }
+            val token = keys.newSession()
+            repository.createSession(user.id, keys.hash(token))
+            UserSession(user, token)
+        }
+    }
+
+    fun setPassword(id: Long, password: String) {
+        requireId(id)
+        val demo = demoAccounts[password].takeUnless { isRegularPassword(password) }
+        if (!isRegularPassword(password) && demo == null) {
+            throw ValidationException("Password must contain 12 to 128 characters")
+        }
+        val digest = passwords.hash(password)
+        database.write {
+            val user = requireUser(id, lock = true)
+            if (!user.active) throw ConflictException("User $id is inactive")
+            if (demo != null && demo != (user.email to user.role)) {
+                throw ValidationException("Password must contain 12 to 128 characters")
+            }
+            repository.setPassword(id, digest)
+            repository.clearSessions(id)
         }
     }
 
@@ -131,7 +182,10 @@ class UserService(
     fun deactivate(id: Long) {
         requireId(id)
         database.write {
-            if (requireParticipant(id, "deactivated").active) repository.deactivate(id)
+            if (requireParticipant(id, "deactivated").active) {
+                repository.deactivate(id)
+                repository.clearSessions(id)
+            }
         }
     }
 
@@ -221,6 +275,10 @@ class UserService(
 
     private fun isEdgeSpace(char: Char): Boolean =
         char.isWhitespace() || Character.isSpaceChar(char) || char == '\u200B' || char == '\uFEFF'
+
+    private fun canonicalEmail(value: String): String = value.trim(::isEdgeSpace).lowercase(Locale.ROOT)
+
+    private fun isRegularPassword(password: String): Boolean = password.length in 12..128 && password.isNotBlank()
 
     private fun isUnsafeNameCharacter(char: Char): Boolean =
         char.isISOControl() || Character.getType(char) in

@@ -9,6 +9,8 @@ import "google/protobuf/empty.proto";
 
 service UserCatalog {
   rpc ResolveActor(ResolveActorRequest) returns (Actor);
+  rpc SignIn(SignInRequest) returns (SignedIn);
+  rpc SetPassword(SetPasswordRequest) returns (google.protobuf.Empty);
   rpc GetUser(UserId) returns (UserProfile);
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
   rpc CreateUser(UserData) returns (CreatedUser);
@@ -31,6 +33,21 @@ message Actor {
   int64 id = 1;
   string name = 2;
   UserRole role = 3;
+}
+
+message SignInRequest {
+  string login = 1;
+  string password = 2;
+}
+
+message SignedIn {
+  Actor actor = 1;
+  string token = 2;
+}
+
+message SetPasswordRequest {
+  int64 id = 1;
+  string password = 2;
 }
 
 message UserId {
