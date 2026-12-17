@@ -18,6 +18,8 @@ FROM eclipse-temurin:21-jre-alpine AS runtime
 WORKDIR /app
 RUN addgroup -S booking && adduser -S -G booking booking
 COPY --from=build --chown=booking:booking /app/booking-service/build/libs/app.jar app.jar
+COPY --chmod=755 docker/railway/entrypoint.sh /app/entrypoint.sh
+ENV BOOKING_SERVICE_KIND=booking
 USER booking
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "app.jar"]
+ENTRYPOINT ["/app/entrypoint.sh", "java", "-jar", "app.jar"]

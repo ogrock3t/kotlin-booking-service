@@ -22,6 +22,8 @@ COPY --from=build --chown=booking:booking /app/extracted/dependencies/ ./
 COPY --from=build --chown=booking:booking /app/extracted/spring-boot-loader/ ./
 COPY --from=build --chown=booking:booking /app/extracted/snapshot-dependencies/ ./
 COPY --from=build --chown=booking:booking /app/extracted/application/ ./
+COPY --chmod=755 docker/railway/entrypoint.sh /app/entrypoint.sh
+ENV BOOKING_SERVICE_KIND=users
 USER booking
 EXPOSE 9091
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
+ENTRYPOINT ["/app/entrypoint.sh", "java", "-XX:MaxRAMPercentage=75.0", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]

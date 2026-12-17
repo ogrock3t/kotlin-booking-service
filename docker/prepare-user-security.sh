@@ -33,7 +33,7 @@ issue() {
         -out "$temporary/output/$name.pem" 2>>"$temporary/openssl.log"
 }
 
-issue server user-service serverAuth 'DNS:user-service,DNS:localhost,IP:127.0.0.1'
+issue server user-service serverAuth 'DNS:user-service,DNS:user-service.railway.internal,DNS:localhost,IP:127.0.0.1'
 issue booking booking-service clientAuth 'DNS:booking-service'
 issue health user-health clientAuth 'DNS:user-health'
 openssl rand -out "$temporary/output/pepper" 32
