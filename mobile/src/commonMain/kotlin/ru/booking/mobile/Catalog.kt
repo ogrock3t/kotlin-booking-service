@@ -91,7 +91,7 @@ internal fun RoomsScreen(model: BookingViewModel) {
             return@ContentState
         }
         val schedule = remember(rooms, now.date) { mutableStateMapOf<Long, Load<List<Booking>>>() }
-        LaunchedEffect(rooms, now.date, minute / 5) {
+        LaunchedEffect(rooms, now.date, minute / 5, model.catalogRevision) {
             rooms.forEach { room -> launch { schedule[room.id] = model.preview(room.id, now.date) } }
         }
         TextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,

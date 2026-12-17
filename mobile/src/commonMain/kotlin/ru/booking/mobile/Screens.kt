@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 
 @Composable
 internal fun ConnectionScreen(model: BookingViewModel) {
@@ -111,6 +112,12 @@ internal fun ScheduleScreen(model: BookingViewModel) {
     val actor = model.actor ?: return
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     PageTitle(room.name, "Мест: ${room.capacity} · ${room.description}")
+    if (actor.isAdmin) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(model::openEditRoom, enabled = !model.busy) { Text("Изменить аудиторию") }
+            TextButton(model::askToDeleteRoom, enabled = !model.busy) { Text("Удалить", color = colors.error) }
+        }
+    }
     PhotoGallery(model, room)
     Row(
         Modifier.fillMaxWidth(),
@@ -126,31 +133,32 @@ internal fun ScheduleScreen(model: BookingViewModel) {
         DayButton(1, "Следующий день", model)
     }
 
-    key(model.date.year, model.date.month) { WeekStrip(model) }
+    WeekStrip(model)
     Feedback(model)
     if (model.error?.outcomeUnknown == true) {
         TextButton(onClick = model::refresh, enabled = !model.busy) { Text("Проверить расписание") }
     }
     ContentState(model.schedule, "Загружаем расписание…", model::refresh) { bookings ->
         if (model.date >= serverNow().date) {
-            Button(onClick = { model.openReservation() }, modifier = Modifier.fillMaxWidth(), enabled = !model.busy) {
+            Button(onClick = { model.openReservation() }, modifier = Modifier.fillMaxWidth(), enabled = !model.busy && !model.refreshing && model.scheduleReady) {
                 Text(if (actor.isAdmin) "Забронировать" else "Подать заявку")
             }
         }
         Timeline(model, bookings)
     }
-    if (pickerOpen) DateDialog(model.date, { pickerOpen = false }, model::changeDate)
+    if (pickerOpen) DateDialog(model.date, { pickerOpen = false }, select = model::changeDate)
 }
 
 @Composable
 private fun DayButton(offset: Int, label: String, model: BookingViewModel) {
     val apple = LocalAppleControls.current
     val change = { model.changeDate(model.date.plusDays(offset)) }
+    val enabled = !model.busy && model.date.plusDays(offset) >= serverNow().date
     if (apple != null) {
-        apple.Icon(if (offset < 0) "chevron.left" else "chevron.right", label, !model.busy, change)
+        apple.Icon(if (offset < 0) "chevron.left" else "chevron.right", label, enabled, change)
     } else {
-        IconButton(change, enabled = !model.busy) {
-            Icon(if (offset < 0) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.AutoMirrored.Filled.KeyboardArrowRight, label)
+        IconButton(change, enabled = enabled) {
+            Icon(if (offset < 0) Icons.AutoMirrored.Filled.KeyboardArrowLeft else Icons.AutoMirrored.Filled.KeyboardArrowRight, label, tint = colors.primary)
         }
     }
 }
@@ -199,16 +207,21 @@ internal fun ReservationScreen(model: BookingViewModel) {
         }
     }
     val close = { picker = null }
+    val now = currentMinute()
+    val minimumDate = earliestBookingDate(now)
+    val minimumStart = earliestMinute(draft.startDate, now)
+    val after = parseTime(draft.start)?.let { LocalDateTime(draft.startDate, it) }
+    val minimumEnd = earliestMinute(draft.endDate, now, after)
     when (picker) {
-        Picker.StartDate -> DateDialog(draft.startDate, close) { date ->
+        Picker.StartDate -> DateDialog(draft.startDate, close, minimumDate) { date ->
             model.editDraft {
                 val end = if (it.startDate == it.endDate) date else maxOf(date, it.endDate)
                 it.copy(startDate = date, endDate = end)
             }
         }
-        Picker.EndDate -> DateDialog(draft.endDate, close) { date -> model.editDraft { it.copy(endDate = date) } }
-        Picker.StartTime -> ClockDialog(draft.start, close, startChanged)
-        Picker.EndTime -> ClockDialog(draft.end, close, endChanged)
+        Picker.EndDate -> DateDialog(draft.endDate, close, maxOf(draft.startDate, minimumDate)) { date -> model.editDraft { it.copy(endDate = date) } }
+        Picker.StartTime -> ClockDialog(draft.start, minimumStart, close, startChanged)
+        Picker.EndTime -> ClockDialog(draft.end, minimumEnd, close, endChanged)
         null -> Unit
     }
 }
@@ -305,19 +318,30 @@ internal fun RequestsScreen(model: BookingViewModel) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ClockDialog(value: String, close: () -> Unit, change: (String) -> Unit) {
+private fun ClockDialog(value: String, minimumMinute: Int, close: () -> Unit, change: (String) -> Unit) {
+    if (minimumMinute >= 1440) {
+        AlertDialog(onDismissRequest = close, title = { Text("Выберите другой день") },
+            text = { Text("На выбранную дату подходящего времени больше нет.") },
+            confirmButton = { TextButton(close) { Text("Понятно") } })
+        return
+    }
     val apple = LocalAppleControls.current
     if (apple != null) {
-        apple.TimeDialog(value, close, change)
+        apple.TimeDialog(value, minimumMinute, close, change)
         return
     }
     val time = parseTime(value)
-    val state = rememberTimePickerState(time?.hour ?: 9, time?.minute ?: 0, is24Hour = true)
+    val initial = maxOf(time?.let { it.hour * 60 + it.minute } ?: maxOf(540, minimumMinute), minimumMinute)
+    val state = rememberTimePickerState(initial / 60, initial % 60, is24Hour = true)
+    val valid = state.hour * 60 + state.minute >= minimumMinute
     AlertDialog(
         onDismissRequest = close,
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) { TimePicker(state) } },
+        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+            TimePicker(state)
+            if (!valid) Text("Выберите время не раньше ${clock(minimumMinute)}.", color = colors.error)
+        } },
         confirmButton = {
-            TextButton({ change(clock(state.hour * 60 + state.minute)); close() }) { Text("Готово") }
+            TextButton({ change(clock(state.hour * 60 + state.minute)); close() }, enabled = valid) { Text("Готово") }
         },
         dismissButton = { TextButton(close) { Text("Отмена") } },
     )
@@ -352,13 +376,17 @@ private fun Field(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateDialog(initialDate: LocalDate, close: () -> Unit, select: (LocalDate) -> Unit) {
+private fun DateDialog(initialDate: LocalDate, close: () -> Unit, minimum: LocalDate = serverNow().date, select: (LocalDate) -> Unit) {
     val apple = LocalAppleControls.current
     if (apple != null) {
-        apple.DateDialog(initialDate, close, select)
+        apple.DateDialog(initialDate, minimum, close, select)
         return
     }
-    val picker = rememberDatePickerState(initialSelectedDateMillis = initialDate.toPickerMillis())
+    val picker = rememberDatePickerState(initialSelectedDateMillis = maxOf(initialDate, minimum).toPickerMillis(),
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = pickerDate(utcTimeMillis) >= minimum
+            override fun isSelectableYear(year: Int) = year >= minimum.year
+        })
     DatePickerDialog(
         onDismissRequest = close,
         confirmButton = {

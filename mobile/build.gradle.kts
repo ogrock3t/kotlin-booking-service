@@ -21,7 +21,11 @@ kotlin {
     }
 
     sourceSets {
-        commonTest.dependencies { implementation(kotlin("test")) }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+            implementation("io.ktor:ktor-client-mock:3.3.2")
+            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+        }
         commonMain.dependencies {
             implementation(compose.foundation)
             implementation("com.mohamedrejeb.calf:calf-file-picker:0.9.0")

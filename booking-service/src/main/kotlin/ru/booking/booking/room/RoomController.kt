@@ -54,16 +54,22 @@ class RoomController(
     @PutMapping("/{id}")
     @Operation(summary = "Изменить помещение")
     suspend fun update(
+        @RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
         @PathVariable id: Long,
         @Valid @RequestBody request: RoomRequest,
-    ): Room = service.update(id, request.toInput())
+    ): Room {
+        access.authenticate(authorization).requireRole(UserRole.ADMIN)
+        return service.update(id, request.toInput())
+    }
 
     @DeleteMapping("/{id}")
     @Operation(summary = "Удалить помещение без бронирований")
     @ApiResponse(responseCode = "204", description = "Помещение удалено", content = [Content()])
     suspend fun delete(
+        @RequestHeader(HttpHeaders.AUTHORIZATION, required = false) authorization: String?,
         @PathVariable id: Long,
     ): ResponseEntity<Void> {
+        access.authenticate(authorization).requireRole(UserRole.ADMIN)
         service.delete(id)
         return ResponseEntity.noContent().build()
     }

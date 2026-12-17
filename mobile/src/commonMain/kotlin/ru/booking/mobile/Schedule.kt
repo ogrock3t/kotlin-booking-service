@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -18,7 +19,7 @@ import kotlinx.datetime.daysUntil
 
 @Composable
 internal fun WeekStrip(model: BookingViewModel) {
-    val origin = remember { model.date }
+    val origin = remember(model.date.year, model.date.month) { model.date }
     val state = rememberLazyListState(365)
     val index = 365 + origin.daysUntil(model.date)
     val days = listOf("Пн","Вт","Ср","Чт","Пт","Сб","Вс")
@@ -27,7 +28,7 @@ internal fun WeekStrip(model: BookingViewModel) {
         items(731) { i ->
             val day = origin.plusDays(i - 365)
             val chosen = day == model.date
-            Surface({ model.changeDate(day) }, enabled = !model.busy,
+            Surface({ model.changeDate(day) }, enabled = !model.busy && day >= serverNow().date,
                 modifier = Modifier.width(48.dp).semantics { selected = chosen; contentDescription = day.label() },
                 shape = RoundedCornerShape(16.dp), color = if (chosen) colors.primary else colors.surface) {
                 Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -42,12 +43,13 @@ internal fun WeekStrip(model: BookingViewModel) {
 @Composable
 internal fun Timeline(model: BookingViewModel, bookings: List<Booking>) {
     val now = currentMinute()
-    val today = now.date == model.date
-    val current = now.minuteOn(model.date)
-    val busy = bookings.sortedBy { it.startTime }.filter { it.slot(model.date).length > 0 }
-    val slots = busy.map { it.slot(model.date) }
+    val day = model.loadedScheduleDate ?: model.date
+    val today = now.date == day
+    val current = now.minuteOn(day)
+    val busy = bookings.sortedBy { it.startTime }.filter { it.slot(day).length > 0 }
+    val slots = busy.map { it.slot(day) }
     val free = gaps(slots, if (today) current+1 else current)
-    Panel {
+    Panel(Modifier.alpha(if (model.refreshing || !model.scheduleReady) 0.55f else 1f)) {
         DayScale(slots, if (today) current else null)
         MutedText("Мятный — свободно, серый — занято · МСК")
         val hours = (0..23).filter { hour -> free.any { it.from <= hour*60 && it.until >= (hour+1)*60 } }
@@ -61,16 +63,16 @@ internal fun Timeline(model: BookingViewModel, bookings: List<Booking>) {
                 items(hours.size) { i ->
                     val from = hours[i]*60
                     SuggestionChip({ model.openReservation(Slot(from, from+60)) },
-                        { Text(clock(from)) }, enabled = !model.busy)
+                        { Text(clock(from)) }, enabled = !model.busy && !model.refreshing)
                 }
             }
         }
-        (free.map { it to null } + busy.map { it.slot(model.date) to it }).sortedBy { it.first.from }
+        (free.map { it to null } + busy.map { it.slot(day) to it }).sortedBy { it.first.from }
             .forEach { (slot, booking) ->
                 HorizontalDivider(color = colors.outlineVariant)
                 if (booking == null) {
                     TextButton({ model.openReservation(Slot(slot.from, minOf(slot.from+60, slot.until))) },
-                        Modifier.fillMaxWidth(), enabled = !model.busy) {
+                        Modifier.fillMaxWidth(), enabled = !model.busy && !model.refreshing) {
                         Text(slot.label(), Modifier.weight(1f))
                         Text("Выбрать")
                     }
@@ -81,7 +83,7 @@ internal fun Timeline(model: BookingViewModel, bookings: List<Booking>) {
                         MutedText(booking.bookedBy)
                         if (model.actor?.isAdmin == true || model.actor?.id == booking.userId) {
                             TextButton({ model.askToCancel(booking) },
-                                enabled = !model.busy && model.error?.outcomeUnknown != true) {
+                                enabled = !model.busy && !model.refreshing && model.scheduleReady && model.error?.outcomeUnknown != true) {
                                 Text("Отменить бронь", color = colors.error)
                             }
                         }

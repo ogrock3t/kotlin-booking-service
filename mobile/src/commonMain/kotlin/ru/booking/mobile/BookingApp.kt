@@ -14,6 +14,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -74,13 +75,15 @@ internal fun BookingApp(model: BookingViewModel) {
         Surface(color = MaterialTheme.colorScheme.background) {
             Column(
                 Modifier.fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                     .imePadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (model.actor != null) {
                     AppBar(model)
                 }
+                val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                val hasTabs = model.screen == Screen.Rooms || model.screen == Screen.Requests
                 if (model.busy) {
                     val apple = LocalAppleControls.current
                     if (apple == null) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -96,7 +99,7 @@ internal fun BookingApp(model: BookingViewModel) {
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             when (model.screen) {
-                                Screen.NewRoom -> NewRoomScreen(model)
+                                Screen.NewRoom, Screen.EditRoom -> NewRoomScreen(model)
                                 Screen.Connection -> ConnectionScreen(model)
                                 Screen.Rooms -> catalogState.SaveableStateProvider("catalog") { RoomsScreen(model) }
                                 Screen.Schedule -> ScheduleScreen(model)
@@ -106,8 +109,10 @@ internal fun BookingApp(model: BookingViewModel) {
                         }
                     }
                 }
-                if (model.screen == Screen.Rooms || model.screen == Screen.Requests) {
+                if (hasTabs && !keyboardVisible) {
                     AppNavigation(model)
+                } else if (!keyboardVisible) {
+                    Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.safeDrawing))
                 }
             }
         }
@@ -128,19 +133,19 @@ private fun PageContainer(model: BookingViewModel, modifier: Modifier, content: 
     val state = rememberPullToRefreshState()
     val apple = LocalAppleControls.current
     PullToRefreshBox(
-        isRefreshing = model.busy,
-        onRefresh = { if (!model.busy) model.refresh() },
+        isRefreshing = model.refreshing,
+        onRefresh = { if (!model.busy && !model.refreshing) model.refresh() },
         modifier = modifier,
         state = state,
         indicator = {
             if (apple == null) {
-                PullToRefreshDefaults.Indicator(state, model.busy, Modifier.align(Alignment.TopCenter))
-            } else if (!model.busy && state.distanceFraction > 0.1f) {
+                PullToRefreshDefaults.Indicator(state, model.refreshing, Modifier.align(Alignment.TopCenter))
+            } else if (model.refreshing || state.distanceFraction > 0.1f) {
                 Box(Modifier.align(Alignment.TopCenter)) { apple.Spinner() }
             }
         },
     ) {
-        val shift = if (apple != null && !model.busy) (state.distanceFraction.coerceIn(0f, 1f) * 44).dp else 0.dp
+        val shift = if (apple != null && !model.refreshing) (state.distanceFraction.coerceIn(0f, 1f) * 44).dp else 0.dp
         Box(Modifier.offset(y = shift)) { content() }
     }
 }
@@ -160,15 +165,10 @@ private fun AppBar(model: BookingViewModel) {
             }
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = if (model.canGoBack) Arrangement.spacedBy(10.dp, Alignment.End)
-                    else Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (model.screen.refreshable) {
-                    if (model.busy) apple.Spinner()
-                    else apple.Icon("arrow.clockwise", "Обновить", true, model::refresh)
-                }
-                apple.Icon("rectangle.portrait.and.arrow.right", "Выйти", !model.busy, model::disconnect)
+                apple.Icon("rectangle.portrait.and.arrow.right", "Выйти", !model.busy, model::askToDisconnect)
             }
         }
         return
@@ -178,10 +178,7 @@ private fun AppBar(model: BookingViewModel) {
             IconButton(model::goBack, enabled = !model.busy) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад") }
         }
         Text(APP_TITLE, Modifier.weight(1f).padding(start = 10.dp), style = type.titleMedium)
-        if (model.screen.refreshable) {
-            IconButton(model::refresh, enabled = !model.busy) { Icon(Icons.Default.Refresh, "Обновить") }
-        }
-        TextButton(model::disconnect, enabled = !model.busy) { Text("Выйти") }
+        TextButton(model::askToDisconnect, enabled = !model.busy) { Text("Выйти") }
     }
 }
 
@@ -192,7 +189,7 @@ private fun AppNavigation(model: BookingViewModel) {
         apple.Tabs(model)
         return
     }
-    NavigationBar(containerColor = colors.surface, windowInsets = WindowInsets(0)) {
+    NavigationBar(containerColor = colors.background, tonalElevation = 0.dp, windowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)) {
         NavigationBarItem(
             model.screen == Screen.Rooms, model::openRooms, { Icon(Icons.Default.Home, null) },
             label = { Text("Помещения") }, enabled = !model.busy,
@@ -276,11 +273,15 @@ internal fun <T> ContentState(
 private fun ConfirmationDialog(action: Confirmation, model: BookingViewModel) {
     var reason by rememberSaveable { mutableStateOf("") }
     val title = when (action) {
+        Confirmation.Logout -> "Выйти из аккаунта?"
+        is Confirmation.DeleteRoom -> "Удалить аудиторию?"
         is Confirmation.CancelRequest -> "Отменить заявку?"
         is Confirmation.Cancel -> "Отменить бронь?"
         is Confirmation.Approve -> "Одобрить заявку?"
     }
     val body = when (action) {
+        Confirmation.Logout -> "Для продолжения потребуется снова ввести логин и пароль."
+        is Confirmation.DeleteRoom -> "«${action.room.name}» и её фотографии будут удалены. Аудиторию с бронированиями удалить нельзя."
         is Confirmation.CancelRequest -> if (action.request.status == RequestStatus.APPROVED) {
             "Связанная бронь исчезнет из расписания."
         } else {
@@ -312,6 +313,8 @@ private fun ConfirmationDialog(action: Confirmation, model: BookingViewModel) {
             Button(onClick = { model.confirm(reason) }, enabled = reason.trim().length <= 500) {
                 Text(
                     when (action) {
+                        Confirmation.Logout -> "Выйти"
+                        is Confirmation.DeleteRoom -> "Удалить аудиторию"
                         is Confirmation.Cancel -> "Отменить бронь"
                         is Confirmation.CancelRequest -> "Отменить заявку"
                         is Confirmation.Approve -> "Одобрить"

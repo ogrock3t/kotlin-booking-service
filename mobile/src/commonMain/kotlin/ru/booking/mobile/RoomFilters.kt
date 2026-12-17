@@ -109,6 +109,11 @@ private fun SeatsDialog(initial: Int, close: () -> Unit, apply: (Int) -> Unit) {
 
 @Composable
 private fun EquipmentDialog(options: List<String>, initial: List<String>, close: () -> Unit, apply: (List<String>) -> Unit) {
+    val apple = LocalAppleControls.current
+    if (apple != null) {
+        apple.EquipmentDialog((options + initial).distinct(), initial, close, apply)
+        return
+    }
     var selected by rememberSaveable { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = close,

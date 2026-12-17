@@ -120,6 +120,11 @@ internal class BookingApi(private val http: HttpClient) {
 
     suspend fun createRoom(input: NewRoom): Room = decode(call("/rooms", HttpMethod.Post, true, json.encodeToString(input)))
 
+    suspend fun updateRoom(id: Long, input: NewRoom): Room =
+        decode(call("/rooms/$id", HttpMethod.Put, true, json.encodeToString(input)))
+
+    suspend fun deleteRoom(id: Long) { call("/rooms/$id", HttpMethod.Delete, true) }
+
     suspend fun photos(roomId: Long): List<RoomPhoto> = decode(call("/rooms/$roomId/photos"))
 
     suspend fun photoBytes(roomId: Long, id: Long): ByteArray = call("/rooms/$roomId/photos/$id").body()
@@ -266,6 +271,8 @@ internal class BookingApi(private val http: HttpClient) {
             403 -> "У этой учётной записи нет доступа к действию."
             404 -> "Запись не найдена. Проверьте адрес сервера или обновите список."
             409 -> when {
+                detail?.contains("room", ignoreCase = true) == true && detail.contains("booking", ignoreCase = true) ->
+                    "У аудитории есть бронирования. Сначала отмените их, затем удалите аудиторию."
                 detail?.contains("booked", ignoreCase = true) == true -> "Этот интервал уже занят. Выберите другое время."
                 detail?.contains("inactive", ignoreCase = true) == true -> "Автор заявки деактивирован."
                 detail?.contains("cancelled", ignoreCase = true) == true -> "Заявка уже отменена. Обновите список."

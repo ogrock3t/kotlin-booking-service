@@ -13,7 +13,11 @@ import platform.UIKit.UIViewController
 
 fun MainViewController(allowHttp: Boolean,
     makeTabs: (() -> Unit, () -> Unit) -> UITabBar,
-    makeButton: (String, String, () -> Unit) -> UIButton): UIViewController =
+    makeButton: (String, String, () -> Unit) -> UIButton,
+    showDate: (String, String, (String) -> Unit) -> UIViewController,
+    showTime: (String, Int, (String) -> Unit) -> UIViewController,
+    showEquipment: (List<String>, List<String>, (List<String>) -> Unit, () -> Unit) -> UIViewController,
+): UIViewController =
     ComposeUIViewController {
         val model = viewModel {
             val http = HttpClient(Darwin) { configureBookingHttp() }
@@ -23,7 +27,7 @@ fun MainViewController(allowHttp: Boolean,
                 settings.setObject(it, forKey = "serverAddress")
             }
         }
-        CompositionLocalProvider(LocalAppleControls provides remember { IosControls(makeButton, makeTabs) }) {
+        CompositionLocalProvider(LocalAppleControls provides remember { IosControls(makeButton, makeTabs, showDate, showTime, showEquipment) }) {
             BookingApp(model)
         }
     }

@@ -9,8 +9,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.mohamedrejeb.calf.core.LocalPlatformContext
@@ -65,7 +65,7 @@ internal fun PhotoGallery(model: BookingViewModel, room: Room) {
         }
     })
     if (photos.isNotEmpty()) {
-        HorizontalPager(pager, Modifier.fillMaxWidth().height(210.dp).clip(panelShape)) { index ->
+        HorizontalPager(pager, Modifier.fillMaxWidth().height(210.dp)) { index ->
             RoomImage(model, room.id, photos[index], Modifier.fillMaxSize().clickable { fullscreen = true })
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -104,21 +104,20 @@ internal fun PhotoGallery(model: BookingViewModel, room: Room) {
     }
     if (fullscreen && photos.isNotEmpty()) {
         androidx.compose.ui.window.Dialog({ fullscreen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-            Surface(Modifier.fillMaxWidth().padding(12.dp), shape = panelShape) {
-                Column(Modifier.padding(12.dp)) {
-                    val fullPager = rememberPagerState(initialPage = pager.currentPage.coerceAtMost(photos.lastIndex)) { photos.size }
-                    HorizontalPager(fullPager, Modifier.fillMaxWidth().height(380.dp)) { index ->
-                        RoomImage(model, room.id, photos[index], Modifier.fillMaxSize(), ContentScale.Fit)
-                    }
-                    TextButton({ fullscreen = false }, Modifier.align(Alignment.End)) { Text("Закрыть") }
+            Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
+                val fullPager = rememberPagerState(initialPage = pager.currentPage.coerceAtMost(photos.lastIndex)) { photos.size }
+                HorizontalPager(fullPager, Modifier.fillMaxSize()) { index ->
+                    RoomImage(model, room.id, photos[index], Modifier.fillMaxSize(), ContentScale.Fit, Color.Black)
                 }
+                TextButton({ fullscreen = false }, Modifier.align(Alignment.TopEnd),
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("Закрыть") }
             }
         }
     }
 }
 
 @Composable
-private fun RoomImage(model: BookingViewModel, room: Long, photo: RoomPhoto, modifier: Modifier, scale: ContentScale = ContentScale.Crop) {
+private fun RoomImage(model: BookingViewModel, room: Long, photo: RoomPhoto, modifier: Modifier, scale: ContentScale = ContentScale.Crop, background: Color? = null) {
     var image by remember(room, photo.id) { mutableStateOf<ImageBitmap?>(null) }
     var failed by remember(room, photo.id) { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
@@ -128,7 +127,7 @@ private fun RoomImage(model: BookingViewModel, room: Long, photo: RoomPhoto, mod
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
-    Box(modifier.background(colors.surfaceVariant), contentAlignment = Alignment.Center) {
+    Box(modifier.background(background ?: colors.surfaceVariant), contentAlignment = Alignment.Center) {
         val bitmap = image
         if (bitmap != null) Image(bitmap, "Фотография аудитории", Modifier.fillMaxSize(), contentScale = scale)
         else if (failed) TextButton({ attempt++ }) { Text("Повторить загрузку фото") }

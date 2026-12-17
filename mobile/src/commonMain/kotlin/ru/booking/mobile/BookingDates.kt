@@ -94,3 +94,12 @@ private val timeFormat = Regex("[0-9]{2}:[0-9]{2}")
 
 internal fun parseTime(value: String): LocalTime? =
     value.takeIf(timeFormat::matches)?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+
+// Minute precision requires the next whole minute when selecting today's time.
+internal fun earliestMinute(day: LocalDate, now: LocalDateTime, after: LocalDateTime? = null): Int {
+    val afterMinute = after?.let { it.minuteOn(day) + 1 } ?: 0
+    return maxOf(0, now.minuteOn(day) + 1, afterMinute).coerceIn(0, 1440)
+}
+
+internal fun earliestBookingDate(now: LocalDateTime): LocalDate =
+    if (earliestMinute(now.date, now) == 1440) now.date.plusDays(1) else now.date

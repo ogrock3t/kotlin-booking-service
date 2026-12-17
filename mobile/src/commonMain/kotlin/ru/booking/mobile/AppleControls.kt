@@ -10,6 +10,7 @@ internal interface AppleControls {
     @Composable fun Tabs(model: BookingViewModel)
     @Composable fun Icon(symbol: String, label: String, enabled: Boolean, click: () -> Unit)
     @Composable fun Spinner()
-    @Composable fun DateDialog(date: LocalDate, close: () -> Unit, select: (LocalDate) -> Unit)
-    @Composable fun TimeDialog(time: String, close: () -> Unit, select: (String) -> Unit)
+    @Composable fun DateDialog(date: LocalDate, minimum: LocalDate, close: () -> Unit, select: (LocalDate) -> Unit)
+    @Composable fun TimeDialog(time: String, minimumMinute: Int, close: () -> Unit, select: (String) -> Unit)
+    @Composable fun EquipmentDialog(options: List<String>, selected: List<String>, close: () -> Unit, apply: (List<String>) -> Unit)
 }

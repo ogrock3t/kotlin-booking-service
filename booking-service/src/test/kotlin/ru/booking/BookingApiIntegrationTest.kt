@@ -88,6 +88,14 @@ class BookingApiIntegrationTest
             val created = request(HttpMethod.POST, "/api/rooms", roomBody)
             assertEquals(HttpStatus.CREATED, created.statusCode)
             val room = body(created)["id"].asLong()
+            assertEquals(HttpStatus.UNAUTHORIZED, request(HttpMethod.PUT, "/api/rooms/$room", roomBody, null).statusCode)
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, "/api/rooms/$room", roomBody, participant.key).statusCode)
+            assertEquals(HttpStatus.UNAUTHORIZED, request(HttpMethod.DELETE, "/api/rooms/$room", apiKey = null).statusCode)
+            assertEquals(HttpStatus.FORBIDDEN, delete("/api/rooms/$room", participant.key).statusCode)
+            val editedBody = """{"name":"Updated room","capacity":24,"description":"Экран"}"""
+            assertEquals(HttpStatus.OK, request(HttpMethod.PUT, "/api/rooms/$room", editedBody).statusCode)
+            assertEquals("Updated room", body(get("/api/rooms/$room"))["name"].asText())
+            assertEquals(24, body(get("/api/rooms/$room"))["capacity"].asInt())
             val output = java.io.ByteArrayOutputStream()
             javax.imageio.ImageIO.write(java.awt.image.BufferedImage(16, 12, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", output)
             val bytes = output.toByteArray()
@@ -144,6 +152,8 @@ class BookingApiIntegrationTest
                 mapOf(
                     "/api/rooms" to setOf("get", "post"),
                     "/api/rooms/{id}" to setOf("get", "put", "delete"),
+                    "/api/rooms/{roomId}/photos" to setOf("get", "post"),
+                    "/api/rooms/{roomId}/photos/{id}" to setOf("get", "delete"),
                     "/api/rooms/{id}/bookings" to setOf("get"),
                     "/api/bookings" to setOf("post"),
                     "/api/bookings/{id}" to setOf("get", "delete"),
