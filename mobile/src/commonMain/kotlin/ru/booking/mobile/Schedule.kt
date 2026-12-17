@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -28,7 +29,11 @@ internal fun WeekStrip(model: BookingViewModel) {
         items(731) { i ->
             val day = origin.plusDays(i - 365)
             val chosen = day == model.date
-            Surface({ model.changeDate(day) }, enabled = !model.busy && day >= serverNow().date,
+            val apple = LocalAppleControls.current
+            if (apple != null) {
+                apple.Action("${days[day.dayOfWeek.ordinal]}\n${day.day}", if (chosen) "selectedDay" else "day",
+                    !model.busy && day >= serverNow().date, Modifier.width(48.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).height(64.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))) { model.changeDate(day) }
+            } else Surface({ model.changeDate(day) }, enabled = !model.busy && day >= serverNow().date,
                 modifier = Modifier.width(48.dp).semantics { selected = chosen; contentDescription = day.label() },
                 shape = RoundedCornerShape(16.dp), color = if (chosen) colors.primary else colors.surface) {
                 Column(Modifier.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -62,8 +67,8 @@ internal fun Timeline(model: BookingViewModel, bookings: List<Booking>) {
             LazyRow(state = hourState, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(hours.size) { i ->
                     val from = hours[i]*60
-                    SuggestionChip({ model.openReservation(Slot(from, from+60)) },
-                        { Text(clock(from)) }, enabled = !model.busy && !model.refreshing)
+                    ActionButton(clock(from), { model.openReservation(Slot(from, from+60)) },
+                        enabled = !model.busy && !model.refreshing, style = ActionStyle.Chip)
                 }
             }
         }
@@ -71,21 +76,17 @@ internal fun Timeline(model: BookingViewModel, bookings: List<Booking>) {
             .forEach { (slot, booking) ->
                 HorizontalDivider(color = colors.outlineVariant)
                 if (booking == null) {
-                    TextButton({ model.openReservation(Slot(slot.from, minOf(slot.from+60, slot.until))) },
-                        Modifier.fillMaxWidth(), enabled = !model.busy && !model.refreshing) {
-                        Text(slot.label(), Modifier.weight(1f))
-                        Text("Выбрать")
-                    }
+                    ActionButton("${slot.label()} · Выбрать", { model.openReservation(Slot(slot.from, minOf(slot.from+60, slot.until))) },
+                        Modifier.fillMaxWidth(), !model.busy && !model.refreshing, ActionStyle.Plain)
                 } else {
                     Column(Modifier.padding(vertical = 6.dp)) {
                         Text(slot.label(), style = MaterialTheme.typography.labelLarge)
                         Text(booking.title, style = MaterialTheme.typography.titleMedium)
                         MutedText(booking.bookedBy)
                         if (model.actor?.isAdmin == true || model.actor?.id == booking.userId) {
-                            TextButton({ model.askToCancel(booking) },
-                                enabled = !model.busy && !model.refreshing && model.scheduleReady && model.error?.outcomeUnknown != true) {
-                                Text("Отменить бронь", color = colors.error)
-                            }
+                            ActionButton("Отменить бронь", { model.askToCancel(booking) },
+                                enabled = !model.busy && !model.refreshing && model.scheduleReady && model.error?.outcomeUnknown != true,
+                                style = ActionStyle.Destructive)
                         }
                     }
                 }
@@ -144,7 +145,7 @@ internal fun IntervalReview(model: BookingViewModel, draft: ReservationDraft, en
     Text("Свободно ${target.label()} · ${duration(length)}", style = MaterialTheme.typography.titleMedium)
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { option ->
-            SuggestionChip({ model.editDraft { it.at(target, option) } }, { Text(option.label()) })
+            ActionButton(option.label(), { model.editDraft { it.at(target, option) } }, style = ActionStyle.Chip)
         }
     }
 }

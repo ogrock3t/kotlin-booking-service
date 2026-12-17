@@ -78,11 +78,7 @@ internal fun RoomsScreen(model: BookingViewModel) {
     val minute = now.minuteOn(now.date)
     PageTitle("Помещения", if (actor.isAdmin) "Администратор · ${now.date.label()} · МСК" else "Сегодня, ${now.date.label()} · МСК")
     if (actor.isAdmin) {
-        FilledTonalButton(model::openNewRoom, Modifier.fillMaxWidth(), enabled = !model.busy) {
-            Icon(Icons.Default.Add, null)
-            Spacer(Modifier.width(8.dp))
-            Text("Добавить аудиторию")
-        }
+        ActionButton("Добавить аудиторию", model::openNewRoom, Modifier.fillMaxWidth(), !model.busy, ActionStyle.Tonal)
     }
     Feedback(model)
     ContentState(model.rooms, "Получаем помещения…", model::refresh) { rooms ->
@@ -94,7 +90,10 @@ internal fun RoomsScreen(model: BookingViewModel) {
         LaunchedEffect(rooms, now.date, minute / 5, model.catalogRevision) {
             rooms.forEach { room -> launch { schedule[room.id] = model.preview(room.id, now.date) } }
         }
-        TextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+        val apple = LocalAppleControls.current
+        if (apple != null) apple.Field(query, "Название или оборудование", "search", false, 200, true,
+            Modifier.fillMaxWidth().height(50.dp)) { query = it }
+        else TextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
             placeholder = { Text("Название или оборудование") },
             leadingIcon = { Icon(Icons.Default.Search, "Поиск") },
             trailingIcon = if (query.isBlank()) null else {
@@ -123,12 +122,11 @@ internal fun RoomsScreen(model: BookingViewModel) {
             if (free && schedule.size < rooms.size) MutedText("Проверяем расписание…")
             else Panel {
                 Text("Нет подходящих помещений", style = MaterialTheme.typography.titleMedium)
-                TextButton({ seats = 0; free = false; equipment = emptyList(); query = "" }) { Text("Сбросить фильтры") }
+                ActionButton("Сбросить фильтры", { seats = 0; free = false; equipment = emptyList(); query = "" }, style = ActionStyle.Plain)
             }
         }
         results.forEach { room ->
-            Surface(onClick = { model.openSchedule(room) }, modifier = Modifier.fillMaxWidth(),
-                enabled = !model.busy, shape = panelShape, color = colors.surface) {
+            CatalogCard({ model.openSchedule(room) }, !model.busy) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(room.name, style = MaterialTheme.typography.titleLarge)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -156,5 +154,18 @@ internal fun RoomsScreen(model: BookingViewModel) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CatalogCard(click: () -> Unit, enabled: Boolean, content: @Composable () -> Unit) {
+    if (LocalAppleControls.current == null) {
+        Surface(onClick = click, modifier = Modifier.fillMaxWidth(), enabled = enabled,
+            shape = panelShape, color = colors.surface, content = content)
+    } else {
+        Box(Modifier.fillMaxWidth().background(colors.surface, panelShape).clickable(
+            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+            indication = null, enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = click,
+        )) { content() }
     }
 }

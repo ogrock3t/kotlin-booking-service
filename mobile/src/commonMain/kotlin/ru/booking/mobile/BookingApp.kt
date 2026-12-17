@@ -64,6 +64,15 @@ private val type = Typography().let {
     )
 }
 
+private val appleType = type.copy(
+    headlineMedium = type.headlineMedium.copy(fontSize = 34.sp, lineHeight = 41.sp, letterSpacing = 0.sp),
+    titleMedium = type.titleMedium.copy(fontSize = 17.sp, lineHeight = 22.sp),
+    bodyLarge = type.bodyLarge.copy(fontSize = 17.sp, lineHeight = 22.sp),
+    bodyMedium = type.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
+    bodySmall = type.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
+    labelLarge = type.labelLarge.copy(fontSize = 15.sp, lineHeight = 20.sp),
+)
+
 internal val panelShape = RoundedCornerShape(20.dp)
 internal val colors @Composable get() = MaterialTheme.colorScheme
 
@@ -71,7 +80,7 @@ internal const val APP_TITLE = "Сервис бронирования"
 
 @Composable
 internal fun BookingApp(model: BookingViewModel) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) nightColors else bookingColors, typography = type) {
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) nightColors else bookingColors, typography = if (LocalAppleControls.current != null) appleType else type) {
         Surface(color = MaterialTheme.colorScheme.background) {
             Column(
                 Modifier.fillMaxSize()
@@ -222,7 +231,7 @@ internal fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnSco
             .background(MaterialTheme.colorScheme.surface, shape)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
-        content = content,
+        content = { CompositionLocalProvider(LocalNativeSurface provides MaterialTheme.colorScheme.surface) { content() } },
     )
 }
 
@@ -263,7 +272,7 @@ internal fun <T> ContentState(
         Load.Loading -> Panel { MutedText(loadingText) }
         is Load.Error -> {
             Notice(data.message, isError = true)
-            TextButton(onClick = retry) { Text("Повторить загрузку") }
+            ActionButton("Повторить загрузку", retry, style = ActionStyle.Plain)
         }
         is Load.Data -> content(data.value)
     }
@@ -289,6 +298,21 @@ private fun ConfirmationDialog(action: Confirmation, model: BookingViewModel) {
         }
         is Confirmation.Cancel -> "После отмены интервал «${action.booking.title}» освободится в расписании."
         is Confirmation.Approve -> "В расписании появится бронь «${action.request.title}» на имя автора заявки."
+    }
+    val apple = LocalAppleControls.current
+    if (apple != null) {
+        val label = when (action) {
+            Confirmation.Logout -> "Выйти"
+            is Confirmation.DeleteRoom -> "Удалить аудиторию"
+            is Confirmation.Cancel -> "Отменить бронь"
+            is Confirmation.CancelRequest -> "Отменить заявку"
+            is Confirmation.Approve -> "Одобрить"
+        }
+        apple.Confirm(title, body, label, destructive = action !is Confirmation.Approve,
+            reason = action is Confirmation.CancelRequest) { result ->
+            if (result == null) model.dismissConfirmation() else model.confirm(result)
+        }
+        return
     }
     AlertDialog(
         onDismissRequest = model::dismissConfirmation,

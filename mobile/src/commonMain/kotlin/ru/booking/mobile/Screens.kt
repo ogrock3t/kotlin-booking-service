@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.semantics.Role as SemanticRole
 import androidx.compose.ui.text.font.FontWeight
@@ -46,14 +47,18 @@ internal fun ConnectionScreen(model: BookingViewModel) {
             }
         }
     }
-    if (settingsOpen) {
+    val appleControls = LocalAppleControls.current
+    if (settingsOpen && appleControls != null) {
+        appleControls.Server(model.address, model::saveAddress) { settingsOpen = false }
+    }
+    if (settingsOpen && appleControls == null) {
         var address by rememberSaveable { mutableStateOf(model.address) }
         var error by rememberSaveable { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { settingsOpen = false },
             title = { Text("Настройки подключения") },
             text = {
-                Field(
+                FormField(
                     value = address,
                     change = {
                         address = it
@@ -84,14 +89,14 @@ internal fun ConnectionScreen(model: BookingViewModel) {
             MutedText("Войдите, чтобы выбрать помещение и проверить расписание.")
         }
     }
-    Field(
+    FormField(
         value = model.login,
         change = model::editLogin,
         label = "Логин",
         error = model.loginError,
         enabled = !model.busy,
     )
-    Field(
+    FormField(
         value = model.password,
         change = model::editPassword,
         label = "Пароль",
@@ -101,9 +106,7 @@ internal fun ConnectionScreen(model: BookingViewModel) {
         masked = true,
     )
     Feedback(model)
-    Button(model::connect, Modifier.fillMaxWidth(), enabled = !model.busy) {
-        Text(if (model.busy) "Подключаемся…" else "Войти")
-    }
+    ActionButton(if (model.busy) "Подключаемся…" else "Войти", model::connect, Modifier.fillMaxWidth(), !model.busy)
 }
 
 @Composable
@@ -113,9 +116,9 @@ internal fun ScheduleScreen(model: BookingViewModel) {
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     PageTitle(room.name, "Мест: ${room.capacity} · ${room.description}")
     if (actor.isAdmin) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(model::openEditRoom, enabled = !model.busy) { Text("Изменить аудиторию") }
-            TextButton(model::askToDeleteRoom, enabled = !model.busy) { Text("Удалить", color = colors.error) }
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            ActionButton("Изменить аудиторию", model::openEditRoom, enabled = !model.busy, style = ActionStyle.Plain)
+            ActionButton("Удалить", model::askToDeleteRoom, enabled = !model.busy, style = ActionStyle.Destructive)
         }
     }
     PhotoGallery(model, room)
@@ -125,24 +128,19 @@ internal fun ScheduleScreen(model: BookingViewModel) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         DayButton(-1, "Предыдущий день", model)
-        TextButton(
-            onClick = { pickerOpen = true },
-            enabled = !model.busy,
-            modifier = Modifier.weight(1f).semantics { contentDescription = "Выбрать дату" },
-        ) { Text(model.date.label(), style = MaterialTheme.typography.titleMedium) }
+        ActionButton(model.date.label(), { pickerOpen = true }, Modifier.weight(1f), !model.busy, ActionStyle.Plain)
         DayButton(1, "Следующий день", model)
     }
 
     WeekStrip(model)
     Feedback(model)
     if (model.error?.outcomeUnknown == true) {
-        TextButton(onClick = model::refresh, enabled = !model.busy) { Text("Проверить расписание") }
+        ActionButton("Проверить расписание", model::refresh, enabled = !model.busy, style = ActionStyle.Plain)
     }
     ContentState(model.schedule, "Загружаем расписание…", model::refresh) { bookings ->
         if (model.date >= serverNow().date) {
-            Button(onClick = { model.openReservation() }, modifier = Modifier.fillMaxWidth(), enabled = !model.busy && !model.refreshing && model.scheduleReady) {
-                Text(if (actor.isAdmin) "Забронировать" else "Подать заявку")
-            }
+            ActionButton(if (actor.isAdmin) "Забронировать" else "Подать заявку", { model.openReservation() },
+                Modifier.fillMaxWidth(), !model.busy && !model.refreshing && model.scheduleReady)
         }
         Timeline(model, bookings)
     }
@@ -173,7 +171,7 @@ internal fun ReservationScreen(model: BookingViewModel) {
     val enabled = !model.busy && model.error?.outcomeUnknown != true
     var picker by rememberSaveable { mutableStateOf<Picker?>(null) }
     PageTitle(if (admin) "Новое бронирование" else "Заявка на бронь", draft.room.name)
-    Field(draft.title, { value -> model.editDraft { it.copy(title = value) } }, "Название встречи", if (model.showDraftErrors) validation?.title else null, enabled)
+    FormField(draft.title, { value -> model.editDraft { it.copy(title = value) } }, "Название встречи", if (model.showDraftErrors) validation?.title else null, enabled)
     Panel {
         PickerRow("Дата начала", draft.startDate.label(), enabled) { picker = Picker.StartDate }
         HorizontalDivider()
@@ -192,19 +190,14 @@ internal fun ReservationScreen(model: BookingViewModel) {
     MutedText(if (admin) "Время московское" else "Время московское. Слот закрепится после одобрения.")
     Feedback(model)
     if (model.error?.outcomeUnknown == true) {
-        OutlinedButton(model::checkSubmission, Modifier.fillMaxWidth(), enabled = !model.busy) {
-            Text(if (admin) "Проверить расписание" else "Проверить заявки")
-        }
+        ActionButton(if (admin) "Проверить расписание" else "Проверить заявки", model::checkSubmission,
+            Modifier.fillMaxWidth(), !model.busy, ActionStyle.Secondary)
     } else {
-        Button(model::submit, Modifier.fillMaxWidth(), enabled = !model.busy) {
-            Text(
-                when {
-                    model.busy -> "Отправляем…"
-                    admin -> "Подтвердить бронь"
-                    else -> "Отправить заявку"
-                },
-            )
-        }
+        ActionButton(when {
+            model.busy -> "Отправляем…"
+            admin -> "Подтвердить бронь"
+            else -> "Отправить заявку"
+        }, model::submit, Modifier.fillMaxWidth(), !model.busy)
     }
     val close = { picker = null }
     val now = currentMinute()
@@ -228,6 +221,12 @@ internal fun ReservationScreen(model: BookingViewModel) {
 
 @Composable
 private fun PickerRow(label: String, value: String, enabled: Boolean, click: () -> Unit) {
+    val apple = LocalAppleControls.current
+    if (apple != null) {
+        apple.Action("$label\u001f${value.ifBlank { "Выбрать" }}", "row", enabled,
+            Modifier.fillMaxWidth().height(54.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)), click)
+        return
+    }
     Row(
         Modifier.fillMaxWidth().clickable(enabled = enabled, role = SemanticRole.Button, onClick = click)
             .padding(vertical = 12.dp),
@@ -245,7 +244,7 @@ internal fun RequestsScreen(model: BookingViewModel) {
     PageTitle(if (admin) "Заявки на бронь" else "Мои заявки")
     Feedback(model)
     if (model.error?.outcomeUnknown == true) {
-        TextButton(onClick = model::refresh, enabled = !model.busy) { Text("Проверить заявки") }
+        ActionButton("Проверить заявки", model::refresh, enabled = !model.busy, style = ActionStyle.Plain)
     }
     ContentState(model.requests, "Загружаем заявки…", model::refresh) { page ->
         if (page.content.isEmpty()) {
@@ -280,20 +279,12 @@ internal fun RequestsScreen(model: BookingViewModel) {
                     val overnight = request.startTime.date != request.endTime.date
                     Text(if (overnight) interval else "$day · $interval", style = MaterialTheme.typography.bodyMedium)
                     if (admin && request.status == RequestStatus.PENDING) {
-                        OutlinedButton(
-                            onClick = { model.askToApprove(request) },
-                            enabled = !model.busy && model.error?.outcomeUnknown != true,
-                        ) {
-                            Text("Одобрить заявку")
-                        }
+                        ActionButton("Одобрить заявку", { model.askToApprove(request) },
+                            enabled = !model.busy && model.error?.outcomeUnknown != true, style = ActionStyle.Secondary)
                     }
                     if (admin && request.status != RequestStatus.CANCELLED) {
-                        TextButton(
-                            onClick = { model.askToCancelRequest(request) },
-                            enabled = !model.busy && model.error?.outcomeUnknown != true,
-                        ) {
-                            Text("Отменить заявку", color = MaterialTheme.colorScheme.error)
-                        }
+                        ActionButton("Отменить заявку", { model.askToCancelRequest(request) },
+                            enabled = !model.busy && model.error?.outcomeUnknown != true, style = ActionStyle.Destructive)
                     }
                 }
             }
@@ -304,13 +295,9 @@ internal fun RequestsScreen(model: BookingViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { model.openRequests(page.page - 1) }, enabled = page.page > 0 && !model.busy) {
-                    Text("Назад")
-                }
+                ActionButton("Назад", { model.openRequests(page.page - 1) }, enabled = page.page > 0 && !model.busy, style = ActionStyle.Plain)
                 MutedText("Страница ${page.page + 1}")
-                TextButton(onClick = { model.openRequests(page.page + 1) }, enabled = page.hasNext && !model.busy) {
-                    Text("Далее")
-                }
+                ActionButton("Далее", { model.openRequests(page.page + 1) }, enabled = page.hasNext && !model.busy, style = ActionStyle.Plain)
             }
         }
     }
@@ -320,6 +307,11 @@ internal fun RequestsScreen(model: BookingViewModel) {
 @Composable
 private fun ClockDialog(value: String, minimumMinute: Int, close: () -> Unit, change: (String) -> Unit) {
     if (minimumMinute >= 1440) {
+        val apple = LocalAppleControls.current
+        if (apple != null) {
+            apple.Confirm("Выберите другой день", "На выбранную дату подходящего времени больше нет.", "Понятно", cancellable = false) { close() }
+            return
+        }
         AlertDialog(onDismissRequest = close, title = { Text("Выберите другой день") },
             text = { Text("На выбранную дату подходящего времени больше нет.") },
             confirmButton = { TextButton(close) { Text("Понятно") } })
@@ -344,33 +336,6 @@ private fun ClockDialog(value: String, minimumMinute: Int, close: () -> Unit, ch
             TextButton({ change(clock(state.hour * 60 + state.minute)); close() }, enabled = valid) { Text("Готово") }
         },
         dismissButton = { TextButton(close) { Text("Отмена") } },
-    )
-}
-
-@Composable
-private fun Field(
-    value: String,
-    change: (String) -> Unit,
-    label: String,
-    error: String?,
-    enabled: Boolean,
-    hint: String? = null,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    masked: Boolean = false,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = change,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        label = { Text(label) },
-        placeholder = hint?.let { { Text(it) } },
-        supportingText = error?.let { { Text(it) } },
-        singleLine = true,
-        isError = error != null,
-        enabled = enabled,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, autoCorrectEnabled = false),
-        visualTransformation = if (masked) PasswordVisualTransformation() else VisualTransformation.None,
     )
 }
 

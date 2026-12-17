@@ -7,10 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+        C10000000000000000000001 /* NativeComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* NativeComponents.swift */; };
 		A10000000000000000000001 /* BookingApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* BookingApp.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+        C10000000000000000000002 /* NativeComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeComponents.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* BookingApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookingApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* Booking.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Booking.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000004 /* Info-Debug.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-Debug.plist"; sourceTree = "<group>"; };
@@ -32,6 +34,7 @@
 		A10000000000000000000005 = {
 			isa = PBXGroup;
 			children = (
+                C10000000000000000000002 /* NativeComponents.swift */,
 				A10000000000000000000002 /* BookingApp.swift */,
 				A10000000000000000000004 /* Info-Debug.plist */,
 				A10000000000000000000013 /* Info.plist */,
@@ -118,6 +121,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+                C10000000000000000000001 /* NativeComponents.swift in Sources */,
 				A10000000000000000000001 /* BookingApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

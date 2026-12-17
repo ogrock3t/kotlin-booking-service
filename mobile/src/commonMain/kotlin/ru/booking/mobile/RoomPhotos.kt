@@ -71,39 +71,45 @@ internal fun PhotoGallery(model: BookingViewModel, room: Room) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             MutedText("Фото ${pager.currentPage.coerceAtMost(photos.lastIndex) + 1} из ${photos.size}")
-            if (admin) TextButton({ confirmDelete = photos.getOrNull(pager.currentPage) }, enabled = !working && !model.busy) {
-                Text("Удалить фото", color = colors.error)
-            }
+            if (admin) ActionButton("Удалить фото", { confirmDelete = photos.getOrNull(pager.currentPage) },
+                enabled = !working && !model.busy, style = ActionStyle.Destructive)
         }
     }
     if (admin) {
-        OutlinedButton({ picker.launch() }, Modifier.fillMaxWidth(), enabled = !loading && !working && !model.busy && photos.size < 5) {
-            Text(if (working) "Загружаем…" else if (photos.size >= 5) "Добавлено 5 фотографий" else "Добавить фото")
-        }
+        ActionButton(if (working) "Загружаем…" else if (photos.size >= 5) "Добавлено 5 фотографий" else "Добавить фото",
+            { picker.launch() }, Modifier.fillMaxWidth(), !loading && !working && !model.busy && photos.size < 5, ActionStyle.Secondary)
         if (photos.isEmpty() && !loading) MutedText("До 5 фотографий. Изображение автоматически уменьшим перед отправкой.")
     }
     problem?.let {
         Notice(it, true)
-        TextButton({ problem = null; refresh++ }, enabled = !working) { Text("Обновить фотографии") }
+        ActionButton("Обновить фотографии", { problem = null; refresh++ }, enabled = !working, style = ActionStyle.Plain)
     }
     confirmDelete?.let { photo ->
-        AlertDialog(onDismissRequest = { confirmDelete = null }, title = { Text("Удалить фотографию?") },
+        val delete = {
+            confirmDelete = null
+            scope.launch {
+                working = true
+                problem = null
+                try { model.deleteRoomPhoto(room.id, photo.id); refresh++ }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { problem = (e as? ApiFailure)?.userMessage ?: "Не удалось удалить фото." }
+                finally { working = false }
+            }
+            Unit
+        }
+        val apple = LocalAppleControls.current
+        if (apple != null) apple.Confirm("Удалить фотографию?", "Она исчезнет из галереи аудитории.", "Удалить", destructive = true) {
+            if (it == null) confirmDelete = null else delete()
+        } else AlertDialog(onDismissRequest = { confirmDelete = null }, title = { Text("Удалить фотографию?") },
             text = { Text("Она исчезнет из галереи аудитории.") },
-            confirmButton = { TextButton({
-                confirmDelete = null
-                scope.launch {
-                    working = true
-                    problem = null
-                    try { model.deleteRoomPhoto(room.id, photo.id); refresh++ }
-                    catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { problem = (e as? ApiFailure)?.userMessage ?: "Не удалось удалить фото." }
-                    finally { working = false }
-                }
-            }) { Text("Удалить", color = colors.error) } },
+            confirmButton = { TextButton(delete) { Text("Удалить", color = colors.error) } },
             dismissButton = { TextButton({ confirmDelete = null }) { Text("Отмена") } })
     }
     if (fullscreen && photos.isNotEmpty()) {
-        androidx.compose.ui.window.Dialog({ fullscreen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        val apple = LocalAppleControls.current
+        if (apple != null) apple.Photos(photos.map { model.address.trimEnd('/') + it.url },
+            pager.currentPage.coerceAtMost(photos.lastIndex)) { fullscreen = false }
+        else androidx.compose.ui.window.Dialog({ fullscreen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
                 val fullPager = rememberPagerState(initialPage = pager.currentPage.coerceAtMost(photos.lastIndex)) { photos.size }
                 HorizontalPager(fullPager, Modifier.fillMaxSize()) { index ->
@@ -130,7 +136,7 @@ private fun RoomImage(model: BookingViewModel, room: Long, photo: RoomPhoto, mod
     Box(modifier.background(background ?: colors.surfaceVariant), contentAlignment = Alignment.Center) {
         val bitmap = image
         if (bitmap != null) Image(bitmap, "Фотография аудитории", Modifier.fillMaxSize(), contentScale = scale)
-        else if (failed) TextButton({ attempt++ }) { Text("Повторить загрузку фото") }
+        else if (failed) ActionButton("Повторить загрузку фото", { attempt++ }, style = ActionStyle.Plain)
         else {
             val apple = LocalAppleControls.current
             if (apple != null) apple.Spinner() else CircularProgressIndicator(Modifier.size(24.dp))

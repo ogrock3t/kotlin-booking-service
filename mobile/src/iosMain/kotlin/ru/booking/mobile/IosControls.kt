@@ -3,6 +3,9 @@
 package ru.booking.mobile
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -14,6 +17,9 @@ import androidx.compose.ui.viewinterop.UIKitView
 import com.mohamedrejeb.calf.ui.progress.AdaptiveCircularProgressIndicator
 import kotlinx.datetime.LocalDate
 import androidx.compose.ui.platform.LocalDensity
+import platform.UIKit.UIView
+import platform.UIKit.NSLayoutConstraint
+import platform.UIKit.UIColor
 import platform.UIKit.UIViewController
 import platform.UIKit.UIButton
 import platform.UIKit.UITabBar
@@ -26,6 +32,7 @@ internal class IosControls(
     private val showDate: (String, String, (String) -> Unit) -> UIViewController,
     private val showTime: (String, Int, (String) -> Unit) -> UIViewController,
     private val showEquipment: (List<String>, List<String>, (List<String>) -> Unit, () -> Unit) -> UIViewController,
+    private val native: IosNativeFactory,
 ) : AppleControls {
     @Composable
     override fun Tabs(model: BookingViewModel) {
@@ -98,4 +105,84 @@ internal class IosControls(
             onDispose { controller.dismissViewControllerAnimated(false, null) }
         }
     }
+    @Composable
+    override fun Action(title: String, style: String, enabled: Boolean, modifier: Modifier, click: () -> Unit) {
+        val currentClick by rememberUpdatedState(click)
+        val scale = LocalDensity.current.fontScale
+        val width = remember(title, style, scale) { native.actionWidth(title, style).toFloat().dp }
+        val background = LocalNativeSurface.current ?: MaterialTheme.colorScheme.background
+        key(style) {
+        UIKitView(factory = {
+            val button = native.action(title, style) { currentClick() }
+            UIView().apply {
+                addSubview(button)
+                button.translatesAutoresizingMaskIntoConstraints = false
+                NSLayoutConstraint.activateConstraints(listOf(
+                    button.leadingAnchor.constraintEqualToAnchor(leadingAnchor),
+                    button.trailingAnchor.constraintEqualToAnchor(trailingAnchor),
+                    button.topAnchor.constraintEqualToAnchor(topAnchor),
+                    button.bottomAnchor.constraintEqualToAnchor(bottomAnchor),
+                ))
+            }
+        }, modifier = modifier.widthIn(min = width), update = { container ->
+            val button = container.subviews.first() as UIButton
+            native.updateAction(button, title, enabled)
+            container.backgroundColor = UIColor(red = background.red.toDouble(), green = background.green.toDouble(),
+                blue = background.blue.toDouble(), alpha = 1.0)
+        }, properties = UIKitInteropProperties(isNativeAccessibilityEnabled = true))
+        }
+    }
+
+    @Composable
+    override fun Field(value: String, label: String, kind: String, multiline: Boolean, maximum: Int, enabled: Boolean, modifier: Modifier, change: (String) -> Unit) {
+        val currentChange by rememberUpdatedState(change)
+        val requester = remember { BringIntoViewRequester() }
+        var focused by remember { mutableStateOf(false) }
+        val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
+        LaunchedEffect(focused, keyboard) {
+            if (focused) requester.bringIntoView()
+        }
+        UIKitView(factory = { native.field(value, label, kind, multiline, maximum, { currentChange(it) }, { focused = it }) },
+            modifier = modifier.bringIntoViewRequester(requester), update = { native.updateField(it, value, enabled) },
+            properties = UIKitInteropProperties(isNativeAccessibilityEnabled = true))
+    }
+
+    @Composable
+    override fun Confirm(title: String, message: String, action: String, destructive: Boolean, reason: Boolean, cancellable: Boolean, result: (String?) -> Unit) {
+        val currentResult by rememberUpdatedState(result)
+        DisposableEffect(Unit) {
+            val controller = native.confirm(title, message, action, destructive, reason, cancellable) { currentResult(it) }
+            onDispose { controller.dismissViewControllerAnimated(false, null) }
+        }
+    }
+
+    @Composable
+    override fun Seats(value: Int, close: () -> Unit, apply: (Int) -> Unit) {
+        val currentClose by rememberUpdatedState(close)
+        val currentApply by rememberUpdatedState(apply)
+        DisposableEffect(Unit) {
+            val controller = native.seats(value, { currentApply(it) }, { currentClose() })
+            onDispose { controller.dismissViewControllerAnimated(false, null) }
+        }
+    }
+
+    @Composable
+    override fun Server(value: String, save: (String) -> String?, close: () -> Unit) {
+        val currentSave by rememberUpdatedState(save)
+        val currentClose by rememberUpdatedState(close)
+        DisposableEffect(Unit) {
+            val controller = native.server(value, { currentSave(it) }, { currentClose() })
+            onDispose { controller.dismissViewControllerAnimated(false, null) }
+        }
+    }
+
+    @Composable
+    override fun Photos(urls: List<String>, index: Int, close: () -> Unit) {
+        val currentClose by rememberUpdatedState(close)
+        DisposableEffect(Unit) {
+            val controller = native.photos(urls, index) { currentClose() }
+            onDispose { controller.dismissViewControllerAnimated(false, null) }
+        }
+    }
+
 }

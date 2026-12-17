@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role as UiRole
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -58,6 +59,12 @@ internal fun RoomFilters(
 private fun FilterPill(
     label: String, width: Dp, active: Boolean, state: String, dropdown: Boolean = true, click: () -> Unit,
 ) {
+    val apple = LocalAppleControls.current
+    if (apple != null) {
+        apple.Action(label, if (dropdown) { if (active) "activeFilter" else "filter" } else { if (active) "secondary" else "plain" },
+            true, Modifier.widthIn(min = width).height(44.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)), click)
+        return
+    }
     Surface(
         onClick = click,
         modifier = Modifier.widthIn(min = width).semantics { stateDescription = state },
@@ -76,6 +83,8 @@ private fun FilterPill(
 
 @Composable
 private fun SeatsDialog(initial: Int, close: () -> Unit, apply: (Int) -> Unit) {
+    val apple = LocalAppleControls.current
+    if (apple != null) { apple.Seats(initial, close, apply); return }
     var input by rememberSaveable { mutableStateOf(if (initial == 0) "" else initial.toString()) }
     val count = input.toIntOrNull()?.takeIf { it > 0 }
     val invalid = input.isNotEmpty() && count == null

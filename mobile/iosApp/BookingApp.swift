@@ -62,11 +62,12 @@ private struct BookingView: UIViewControllerRepresentable {
         }, showTime: { value, minimum, select in
             let picker = BookingDatePicker(value: value, minimumMinute: Int(minimum)) { _ = select($0) }
             return present(picker, height: 340)
-        }, showEquipment: { options, selected, apply, close in
+        }, native: NativeComponents(), showEquipment: { options, selected, apply, close in
             let picker = BookingEquipment(options: options, selected: selected,
                 apply: { _ = apply($0) }, close: { _ = close() })
             return present(picker, height: 480)
         })
+        controller.view.backgroundColor = bookingBackground
         controller.view.tintColor = accent
         return controller
     }
@@ -74,13 +75,13 @@ private struct BookingView: UIViewControllerRepresentable {
     func updateUIViewController(_ controller: UIViewController, context: Context) {}
 }
 
-private let accent = UIColor { traits in
+let accent = UIColor { traits in
     traits.userInterfaceStyle == .dark
         ? UIColor(red: 0.52, green: 0.87, blue: 0.75, alpha: 1)
         : UIColor(red: 0.03, green: 0.39, blue: 0.31, alpha: 1)
 }
 
-private let bookingBackground = UIColor { traits in
+let bookingBackground = UIColor { traits in
     traits.userInterfaceStyle == .dark
         ? UIColor(red: 16 / 255, green: 23 / 255, blue: 20 / 255, alpha: 1)
         : UIColor(red: 243 / 255, green: 246 / 255, blue: 244 / 255, alpha: 1)
@@ -94,7 +95,7 @@ private final class BookingTabs: UITabBar, UITabBarDelegate {
 }
 
 
-private func present(_ content: UIViewController, height: CGFloat) -> UIViewController {
+func present(_ content: UIViewController, height: CGFloat) -> UIViewController {
     let navigation = UINavigationController(rootViewController: content)
     navigation.view.tintColor = accent
     navigation.modalPresentationStyle = .pageSheet
@@ -106,10 +107,7 @@ private func present(_ content: UIViewController, height: CGFloat) -> UIViewCont
         }
         sheet.prefersGrabberVisible = true
     }
-    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        .first { $0.activationState == .foregroundActive }
-    var presenter = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController
-    while let next = presenter?.presentedViewController { presenter = next }
+    let presenter = topPresenter()
     presenter?.present(navigation, animated: true)
     return navigation
 }
@@ -254,4 +252,13 @@ private final class BookingDatePicker: UIViewController, UIAdaptivePresentationC
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         if !finished { finished = true; select("") }
     }
+}
+
+func topPresenter() -> UIViewController? {
+    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive }
+    var presenter = scene?.windows.first(where: { $0.isKeyWindow })?.rootViewController
+    while let next = presenter?.presentedViewController { presenter = next }
+    presenter?.view.endEditing(true)
+    return presenter
 }
