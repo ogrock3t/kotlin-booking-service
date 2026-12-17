@@ -65,6 +65,7 @@ internal data class ReservationRequest(
     val endTime: LocalDateTime,
     val status: RequestStatus,
     val cancellationReason: String? = null,
+    val userId: Long? = null,
 )
 
 @Serializable

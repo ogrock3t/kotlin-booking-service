@@ -27,29 +27,23 @@ internal expect fun photoBitmap(bytes: ByteArray): ImageBitmap
 
 @Composable
 internal fun PhotoGallery(model: BookingViewModel, room: Room) {
-    var photos by remember(room.id) { mutableStateOf<List<RoomPhoto>>(emptyList()) }
-    var loading by remember(room.id) { mutableStateOf(true) }
+    val prepared = model.gallery?.takeIf { it.roomId == room.id }
+    val photos = prepared?.photos.orEmpty()
     var working by remember(room.id) { mutableStateOf(false) }
-    var problem by remember(room.id) { mutableStateOf<String?>(null) }
-    var refresh by remember(room.id) { mutableStateOf(0) }
+    var localProblem by remember(room.id) { mutableStateOf<String?>(null) }
+    val problem = localProblem ?: prepared?.problem
     var confirmDelete by remember(room.id) { mutableStateOf<RoomPhoto?>(null) }
     var fullscreen by rememberSaveable(room.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalPlatformContext.current
     val pager = rememberPagerState { photos.size }
     val admin = model.actor?.isAdmin == true
-    LaunchedEffect(room.id, refresh) {
-        loading = true
-        try { photos = model.roomPhotos(room.id) }
-        catch (e: CancellationException) { throw e }
-        catch (e: Exception) { problem = (e as? ApiFailure)?.userMessage ?: "Не удалось загрузить фотографии." }
-        finally { loading = false }
-    }
+    val loadPhotos: suspend () -> Unit = { model.reloadGallery(room.id); Unit }
     val picker = rememberFilePickerLauncher(type = FilePickerFileType.Image, onResult = { files ->
         val file = files.firstOrNull()
         if (file != null && !working) scope.launch {
             working = true
-            problem = null
+            localProblem = null
             try {
                 val bytes = withContext(Dispatchers.Default) {
                     val original = file.readByteArray(context)
@@ -58,9 +52,9 @@ internal fun PhotoGallery(model: BookingViewModel, room: Room) {
                 }
                 if (bytes.size > 2 * 1024 * 1024) throw ApiFailure("Не удалось сжать фото до 2 МБ.")
                 model.uploadRoomPhoto(room.id, bytes)
-                refresh++
+                loadPhotos()
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { problem = (e as? ApiFailure)?.userMessage ?: "Не удалось прочитать или загрузить фотографию." }
+            catch (e: Exception) { localProblem = (e as? ApiFailure)?.userMessage ?: "Не удалось прочитать или загрузить фотографию." }
             finally { working = false }
         }
     })
@@ -77,22 +71,29 @@ internal fun PhotoGallery(model: BookingViewModel, room: Room) {
     }
     if (admin) {
         ActionButton(if (working) "Загружаем…" else if (photos.size >= 5) "Добавлено 5 фотографий" else "Добавить фото",
-            { picker.launch() }, Modifier.fillMaxWidth(), !loading && !working && !model.busy && photos.size < 5, ActionStyle.Secondary)
-        if (photos.isEmpty() && !loading) MutedText("До 5 фотографий. Изображение автоматически уменьшим перед отправкой.")
+            { picker.launch() }, Modifier.fillMaxWidth(), !working && !model.busy && photos.size < 5, ActionStyle.Secondary)
+        if (photos.isEmpty()) MutedText("До 5 фотографий. Изображение автоматически уменьшим перед отправкой.")
     }
     problem?.let {
         Notice(it, true)
-        ActionButton("Обновить фотографии", { problem = null; refresh++ }, enabled = !working, style = ActionStyle.Plain)
+        ActionButton("Обновить фотографии", { scope.launch {
+            working = true
+            localProblem = null
+            try { model.reloadGallery(room.id) }
+            catch (e: CancellationException) { throw e }
+            catch (e: ApiFailure) { localProblem = e.userMessage }
+            finally { working = false }
+        } }, enabled = !working, style = ActionStyle.Plain)
     }
     confirmDelete?.let { photo ->
         val delete = {
             confirmDelete = null
             scope.launch {
                 working = true
-                problem = null
-                try { model.deleteRoomPhoto(room.id, photo.id); refresh++ }
+                localProblem = null
+                try { model.deleteRoomPhoto(room.id, photo.id); loadPhotos() }
                 catch (e: CancellationException) { throw e }
-                catch (e: Exception) { problem = (e as? ApiFailure)?.userMessage ?: "Не удалось удалить фото." }
+                catch (e: Exception) { localProblem = (e as? ApiFailure)?.userMessage ?: "Не удалось удалить фото." }
                 finally { working = false }
             }
             Unit
@@ -108,6 +109,7 @@ internal fun PhotoGallery(model: BookingViewModel, room: Room) {
     if (fullscreen && photos.isNotEmpty()) {
         val apple = LocalAppleControls.current
         if (apple != null) apple.Photos(photos.map { model.address.trimEnd('/') + it.url },
+            photos.map { model.gallery?.encodedImages?.get(it.id).orEmpty() },
             pager.currentPage.coerceAtMost(photos.lastIndex)) { fullscreen = false }
         else androidx.compose.ui.window.Dialog({ fullscreen = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             Box(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -124,10 +126,13 @@ internal fun PhotoGallery(model: BookingViewModel, room: Room) {
 
 @Composable
 private fun RoomImage(model: BookingViewModel, room: Long, photo: RoomPhoto, modifier: Modifier, scale: ContentScale = ContentScale.Crop, background: Color? = null) {
-    var image by remember(room, photo.id) { mutableStateOf<ImageBitmap?>(null) }
-    var failed by remember(room, photo.id) { mutableStateOf(false) }
+    val cached = model.cachedPhoto(room, photo.id)
+    var image by remember(room, photo.id, cached) { mutableStateOf(cached) }
+    var failed by remember(room, photo.id, cached) { mutableStateOf(cached == null) }
     var attempt by remember { mutableStateOf(0) }
     LaunchedEffect(room, photo.id, attempt) {
+        if (image != null && attempt == 0) return@LaunchedEffect
+        if (attempt == 0 && model.gallery?.roomId == room) return@LaunchedEffect
         failed = false
         try { image = withContext(Dispatchers.Default) { photoBitmap(model.roomPhoto(room, photo.id)) } }
         catch (e: CancellationException) { throw e }

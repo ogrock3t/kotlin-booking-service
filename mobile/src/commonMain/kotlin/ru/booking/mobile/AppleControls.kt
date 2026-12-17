@@ -18,6 +18,10 @@ internal interface AppleControls {
     @Composable fun Field(value: String, label: String, kind: String, multiline: Boolean, maximum: Int, enabled: Boolean, modifier: Modifier, change: (String) -> Unit)
     @Composable fun Confirm(title: String, message: String, action: String, destructive: Boolean = false, reason: Boolean = false, cancellable: Boolean = true, result: (String?) -> Unit)
     @Composable fun Seats(value: Int, close: () -> Unit, apply: (Int) -> Unit)
-    @Composable fun Photos(urls: List<String>, index: Int, close: () -> Unit)
+    @Composable fun Photos(urls: List<String>, images: List<String>, index: Int, close: () -> Unit)
+    @Composable fun Profile(name: String, role: String, logout: () -> Unit)
+    @Composable fun Toggle(label: String, value: Boolean, enabled: Boolean, modifier: Modifier, change: (Boolean) -> Unit)
+    @Composable fun RequestCard(value: String, enabled: Boolean, click: () -> Unit)
+    @Composable fun RequestDetails(value: String, action: (String) -> Unit, close: () -> Unit)
     @Composable fun Server(value: String, save: (String) -> String?, close: () -> Unit)
 }

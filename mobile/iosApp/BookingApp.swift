@@ -18,11 +18,12 @@ private struct BookingView: UIViewControllerRepresentable {
         #else
         let allowHttp = false
         #endif
-        let controller = MainViewControllerKt.MainViewController(allowHttp: allowHttp, makeTabs: { rooms, requests in
+        let controller = MainViewControllerKt.MainViewController(allowHttp: allowHttp, makeTabs: { rooms, requests, profile in
             let tabs = BookingTabs()
             tabs.items = [
                 UITabBarItem(title: "Помещения", image: UIImage(systemName: "building.2"), tag: 0),
-                UITabBarItem(title: "Заявки", image: UIImage(systemName: "calendar"), tag: 1)
+                UITabBarItem(title: "Заявки", image: UIImage(systemName: "calendar"), tag: 1),
+                UITabBarItem(title: "Профиль", image: UIImage(systemName: "person.crop.circle"), tag: 2)
             ]
             tabs.tintColor = accent
             tabs.backgroundColor = bookingBackground
@@ -36,7 +37,7 @@ private struct BookingView: UIViewControllerRepresentable {
             tabs.standardAppearance = appearance
             tabs.scrollEdgeAppearance = appearance
             tabs.choose = { index in
-                if index == 0 { _ = rooms() } else { _ = requests() }
+                if index == 0 { _ = rooms() } else if index == 1 { _ = requests() } else { _ = profile() }
             }
             tabs.delegate = tabs
             return tabs
@@ -151,8 +152,15 @@ private final class BookingEquipment: UITableViewController, UIAdaptivePresentat
         if indexPath.section == 0 {
             let option = options[indexPath.row]
             cell.textLabel?.text = option
-            cell.accessoryType = selected.contains(option) ? .checkmark : .none
-            cell.accessibilityTraits = selected.contains(option) ? [.button, .selected] : .button
+            let toggle = UISwitch()
+            toggle.onTintColor = accent
+            toggle.isOn = selected.contains(option)
+            toggle.accessibilityLabel = option
+            toggle.addAction(UIAction { [weak self, weak toggle] _ in
+                guard let self, let toggle else { return }
+                if toggle.isOn { self.selected.insert(option) } else { self.selected.remove(option) }
+            }, for: .valueChanged)
+            cell.accessoryView = toggle
         } else {
             cell.textLabel?.text = "Сбросить"
             cell.textLabel?.textColor = accent

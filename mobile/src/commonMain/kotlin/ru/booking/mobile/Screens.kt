@@ -150,7 +150,7 @@ internal fun ScheduleScreen(model: BookingViewModel) {
 @Composable
 private fun DayButton(offset: Int, label: String, model: BookingViewModel) {
     val apple = LocalAppleControls.current
-    val change = { model.changeDate(model.date.plusDays(offset)) }
+    val change = { model.stepDate(offset) }
     val enabled = !model.busy && model.date.plusDays(offset) >= serverNow().date
     if (apple != null) {
         apple.Icon(if (offset < 0) "chevron.left" else "chevron.right", label, enabled, change)
@@ -168,7 +168,7 @@ internal fun ReservationScreen(model: BookingViewModel) {
     val draft = model.draft ?: return
     val admin = model.actor?.isAdmin == true
     val validation = if (model.showDraftErrors || (draft.start.isNotEmpty() && draft.end.isNotEmpty())) draft.validate() else null
-    val enabled = !model.busy && model.error?.outcomeUnknown != true
+    val enabled = !model.busy && !model.refreshing && model.error?.outcomeUnknown != true
     var picker by rememberSaveable { mutableStateOf<Picker?>(null) }
     PageTitle(if (admin) "Новое бронирование" else "Заявка на бронь", draft.room.name)
     FormField(draft.title, { value -> model.editDraft { it.copy(title = value) } }, "Название встречи", if (model.showDraftErrors) validation?.title else null, enabled)
@@ -270,7 +270,9 @@ internal fun RequestsScreen(model: BookingViewModel) {
             Text("$heading · ${items.size}", style = MaterialTheme.typography.titleMedium,
                 color = tint, modifier = Modifier.semantics { heading() })
             items.forEach { request ->
-                Panel {
+                val apple = LocalAppleControls.current
+                if (apple != null) apple.RequestCard(model.present(request), !model.busy) { model.openRequest(request) }
+                else Panel {
                     Text(request.title, style = MaterialTheme.typography.titleLarge)
                     MutedText(model.roomName(request.roomId))
                     request.cancellationReason?.let { Text("Причина: $it", color = colors.error) }

@@ -5,6 +5,7 @@ import org.springframework.transaction.annotation.Isolation
 import org.springframework.transaction.annotation.Transactional
 import ru.booking.booking.BookingInput
 import ru.booking.booking.BookingTransactions
+import ru.booking.booking.user.requireOwnerOrAdmin
 import ru.booking.contract.users.v1.Actor
 import ru.booking.shared.ConflictException
 import ru.booking.shared.NotFoundException
@@ -46,6 +47,7 @@ class BookingRequestTransactions(
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = [Exception::class])
     fun cancel(id: Long, actor: Actor, reason: String?): BookingApprovalRequest {
         val request = requests.find(id, lock = true) ?: throw NotFoundException("Booking request $id not found")
+        actor.requireOwnerOrAdmin(request.userId)
         if (request.status == BookingRequestStatus.CANCELLED) return request
 
         val cancelled = requests.cancel(id, reason)

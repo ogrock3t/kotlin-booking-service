@@ -67,7 +67,6 @@ class BookingRequestService(
     }
 
     suspend fun cancel(actor: Actor, id: Long, reason: String?): BookingApprovalRequest {
-        actor.requireRole(UserRole.ADMIN)
         if (id <= 0) throw ValidationException("Booking request ID must be positive")
         val note = reason?.trim()?.takeIf(String::isNotEmpty)
         if (note != null && (note.length > 500 || '\u0000' in note)) {

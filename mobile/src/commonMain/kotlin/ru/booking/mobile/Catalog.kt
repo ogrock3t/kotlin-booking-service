@@ -18,7 +18,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDateTime
 
 @Composable
@@ -86,10 +85,7 @@ internal fun RoomsScreen(model: BookingViewModel) {
             Panel { Text("В каталоге пока нет помещений") }
             return@ContentState
         }
-        val schedule = remember(rooms, now.date) { mutableStateMapOf<Long, Load<List<Booking>>>() }
-        LaunchedEffect(rooms, now.date, minute / 5, model.catalogRevision) {
-            rooms.forEach { room -> launch { schedule[room.id] = model.preview(room.id, now.date) } }
-        }
+        val schedule = model.catalogBookings
         val apple = LocalAppleControls.current
         if (apple != null) apple.Field(query, "Название или оборудование", "search", false, 200, true,
             Modifier.fillMaxWidth().height(50.dp)) { query = it }

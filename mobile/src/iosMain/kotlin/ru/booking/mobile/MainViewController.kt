@@ -15,7 +15,7 @@ import platform.Foundation.NSUserDefaults
 import platform.UIKit.UIViewController
 
 fun MainViewController(allowHttp: Boolean,
-    makeTabs: (() -> Unit, () -> Unit) -> UITabBar,
+    makeTabs: (() -> Unit, () -> Unit, () -> Unit) -> UITabBar,
     makeButton: (String, String, () -> Unit) -> UIButton,
     showDate: (String, String, (String) -> Unit) -> UIViewController,
     showTime: (String, Int, (String) -> Unit) -> UIViewController,

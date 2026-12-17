@@ -2,6 +2,29 @@ import BookingKit
 import UIKit
 
 final class NativeComponents: NSObject, IosNativeFactory {
+    func profile(name: String, role: String, logout: @escaping () -> Void) -> UIViewController {
+        BookingProfile(name: name, role: role, logout: logout)
+    }
+    func toggle(label: String, value: Bool, change: @escaping (KotlinBoolean) -> Void) -> UIView {
+        BookingToggle(label: label, value: value) { change(KotlinBoolean(bool: $0)) }
+    }
+    func updateToggle(view: UIView, value: Bool, enabled: Bool) {
+        (view as? BookingToggle)?.update(value: value, enabled: enabled)
+    }
+    func requestCard(value: String, click: @escaping () -> Void) -> UIView {
+        BookingRequestCard(value: value, click: click)
+    }
+    func updateRequestCard(view: UIView, value: String, enabled: Bool) {
+        (view as? BookingRequestCard)?.update(value: value, enabled: enabled)
+    }
+    func requestCardHeight(value: String, width: Double) -> Double {
+        let card = BookingRequestCard(value: value, click: {})
+        return ceil(card.systemLayoutSizeFitting(CGSize(width: width, height: 0),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height)
+    }
+    func requestDetails(value: String, action: @escaping (String) -> Void, close: @escaping () -> Void) -> UIViewController {
+        present(BookingRequestDetails(value: value, action: action, close: close), height: 620)
+    }
     func action(title: String, style: String, click: @escaping () -> Void) -> UIButton {
         if style == "row" { return BookingValueButton(title: title, click: click) }
         let primary = style == "primary" || style == "selectedDay"
@@ -80,8 +103,8 @@ final class NativeComponents: NSObject, IosNativeFactory {
         let picker = BookingSeats(value: Int(value), apply: { _ = apply(KotlinInt(int: Int32($0))) }, close: { _ = close() })
         return present(picker, height: 600)
     }
-    func photos(urls: [String], index: Int32, close: @escaping () -> Void) -> UIViewController {
-        let gallery = BookingPhotos(urls: urls, index: Int(index), close: { _ = close() })
+    func photos(urls: [String], images: [String], index: Int32, close: @escaping () -> Void) -> UIViewController {
+        let gallery = BookingPhotos(urls: urls, images: images, index: Int(index), close: { _ = close() })
         let navigation = UINavigationController(rootViewController: gallery)
         navigation.modalPresentationStyle = .fullScreen
         navigation.overrideUserInterfaceStyle = .dark
@@ -308,10 +331,11 @@ private final class BookingServer: BookingSheet {
 
 private final class BookingPhotos: UIPageViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
     private let urls: [String]
+    private let images: [String]
     private var index: Int
     private let close: () -> Void
-    init(urls: [String], index: Int, close: @escaping () -> Void) {
-        self.urls = urls; self.index = index; self.close = close
+    init(urls: [String], images: [String], index: Int, close: @escaping () -> Void) {
+        self.urls = urls; self.images = images; self.index = index; self.close = close
         super.init(transitionStyle: .scroll, navigationOrientation: .horizontal)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -323,7 +347,7 @@ private final class BookingPhotos: UIPageViewController, UIPageViewControllerDat
         setViewControllers([page(index)], direction: .forward, animated: false)
         updateTitle()
     }
-    private func page(_ index: Int) -> BookingPhotoPage { BookingPhotoPage(url: urls[index], index: index) }
+    private func page(_ index: Int) -> BookingPhotoPage { BookingPhotoPage(url: urls[index], cached: images.indices.contains(index) ? images[index] : "", index: index) }
     private func updateTitle() { title = "\(index + 1) из \(urls.count)" }
     func pageViewController(_ pageViewController: UIPageViewController, viewControllerBefore viewController: UIViewController) -> UIViewController? {
         guard let page = viewController as? BookingPhotoPage, page.index > 0 else { return nil }
@@ -345,11 +369,12 @@ private final class BookingPhotos: UIPageViewController, UIPageViewControllerDat
 private final class BookingPhotoPage: UIViewController, UIScrollViewDelegate {
     let index: Int
     private let url: String
+    private let cached: String
     private let scroll = UIScrollView()
     private let image = UIImageView()
     private let spinner = UIActivityIndicatorView(style: .large)
     private var task: URLSessionDataTask?
-    init(url: String, index: Int) { self.url = url; self.index = index; super.init(nibName: nil, bundle: nil) }
+    init(url: String, cached: String, index: Int) { self.url = url; self.cached = cached; self.index = index; super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -362,7 +387,8 @@ private final class BookingPhotoPage: UIViewController, UIScrollViewDelegate {
         spinner.color = .white; spinner.hidesWhenStopped = true
         spinner.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(spinner)
         NSLayoutConstraint.activate([spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor), spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
-        loadPhoto()
+        if let data = Data(base64Encoded: cached), let ready = UIImage(data: data) { image.image = ready }
+        else { loadPhoto() }
     }
     override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); if scroll.zoomScale == 1 { image.frame = scroll.bounds } }
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { image }
@@ -423,5 +449,184 @@ private final class BookingValueButton: UIButton {
     override var isHighlighted: Bool { didSet { cell.setHighlighted(isHighlighted, animated: true) } }
     override var isEnabled: Bool {
         didSet { cell.textLabel?.isEnabled = isEnabled; cell.detailTextLabel?.isEnabled = isEnabled }
+    }
+}
+
+private final class BookingProfile: UITableViewController {
+    private let name: String
+    private let role: String
+    private let logout: () -> Void
+    init(name: String, role: String, logout: @escaping () -> Void) {
+        self.name = name; self.role = role; self.logout = logout
+        super.init(style: .insetGrouped)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.backgroundColor = bookingBackground
+        tableView.isScrollEnabled = false
+    }
+    override func numberOfSections(in tableView: UITableView) -> Int { 2 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { section == 0 ? 2 : 1 }
+    override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .value1, reuseIdentifier: nil)
+        if path.section == 0 {
+            cell.textLabel?.text = path.row == 0 ? "Имя" : "Роль"
+            cell.detailTextLabel?.text = path.row == 0 ? name : role
+            cell.selectionStyle = .none
+        } else {
+            cell.textLabel?.text = "Выйти из аккаунта"
+            cell.textLabel?.textColor = .systemRed
+            cell.imageView?.image = UIImage(systemName: "rectangle.portrait.and.arrow.right")
+            cell.imageView?.tintColor = .systemRed
+        }
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+        cell.textLabel?.numberOfLines = 0; cell.detailTextLabel?.numberOfLines = 0
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
+        tableView.deselectRow(at: path, animated: true)
+        if path.section == 1 { logout() }
+    }
+}
+
+private final class BookingToggle: UIView {
+    private let control = UISwitch()
+    private let labelView = UILabel()
+    init(label: String, value: Bool, change: @escaping (Bool) -> Void) {
+        super.init(frame: .zero)
+        backgroundColor = bookingBackground
+        labelView.text = label; labelView.font = .preferredFont(forTextStyle: .body)
+        labelView.adjustsFontForContentSizeCategory = true; labelView.numberOfLines = 0
+        control.isOn = value; control.onTintColor = accent; control.accessibilityLabel = label
+        control.addAction(UIAction { [weak control] _ in if let control { change(control.isOn) } }, for: .valueChanged)
+        let stack = UIStackView(arrangedSubviews: [labelView, control])
+        stack.spacing = 12; stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false; addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func update(value: Bool, enabled: Bool) { control.setOn(value, animated: false); control.isEnabled = enabled; labelView.isEnabled = enabled }
+}
+
+private struct NativeRequest: Decodable {
+    let id: Int64
+    let title: String
+    let room: String
+    let start: String
+    let end: String
+    let status: String
+    let statusLabel: String
+    let reason: String?
+    let canCancel: Bool
+    let canApprove: Bool
+    static func decode(_ value: String) -> NativeRequest? { try? JSONDecoder().decode(Self.self, from: Data(value.utf8)) }
+    var color: UIColor { status == "APPROVED" ? .systemGreen : status == "CANCELLED" ? .systemRed : .systemOrange }
+    var icon: String { status == "APPROVED" ? "checkmark.circle.fill" : status == "CANCELLED" ? "xmark.circle.fill" : "clock.fill" }
+}
+
+private final class BookingRequestCard: UIView {
+    private let button = UIButton()
+    private let stack = UIStackView()
+    private var value = ""
+    init(value: String, click: @escaping () -> Void) {
+        super.init(frame: .zero)
+        backgroundColor = bookingBackground
+        button.layer.cornerRadius = 18
+        button.addAction(UIAction { _ in click() }, for: .touchUpInside)
+        button.translatesAutoresizingMaskIntoConstraints = false; addSubview(button)
+        stack.axis = .vertical; stack.spacing = 8; stack.isUserInteractionEnabled = false
+        stack.translatesAutoresizingMaskIntoConstraints = false; button.addSubview(stack)
+        NSLayoutConstraint.activate([
+            button.leadingAnchor.constraint(equalTo: leadingAnchor), button.trailingAnchor.constraint(equalTo: trailingAnchor),
+            button.topAnchor.constraint(equalTo: topAnchor), button.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -18),
+            stack.topAnchor.constraint(equalTo: button.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -16)
+        ])
+        update(value: value, enabled: true)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func update(value: String, enabled: Bool) {
+        button.isEnabled = enabled
+        guard value != self.value, let request = NativeRequest.decode(value) else { return }
+        self.value = value
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        button.backgroundColor = request.color.withAlphaComponent(0.10)
+        func label(_ text: String, _ style: UIFont.TextStyle, _ color: UIColor = .label) -> UILabel {
+            let label = UILabel(); label.text = text; label.font = .preferredFont(forTextStyle: style)
+            label.adjustsFontForContentSizeCategory = true; label.numberOfLines = 0; label.textColor = color
+            stack.addArrangedSubview(label); return label
+        }
+        _ = label(request.title, .headline)
+        let status = UIStackView(); status.spacing = 6; status.alignment = .center
+        let image = UIImageView(image: UIImage(systemName: request.icon)); image.tintColor = request.color
+        image.setContentHuggingPriority(.required, for: .horizontal)
+        let state = UILabel(); state.text = request.statusLabel; state.font = .preferredFont(forTextStyle: .subheadline)
+        state.textColor = request.color; state.adjustsFontForContentSizeCategory = true; state.numberOfLines = 0
+        status.addArrangedSubview(image); status.addArrangedSubview(state); stack.addArrangedSubview(status)
+        _ = label(request.room, .body)
+        _ = label("Начало: " + request.start + "\nКонец: " + request.end, .subheadline, .secondaryLabel)
+        if let reason = request.reason, !reason.isEmpty { _ = label(reason, .subheadline, .secondaryLabel) }
+        button.accessibilityLabel = [request.title, request.statusLabel, request.room, request.start, request.end].joined(separator: ", ")
+        button.accessibilityHint = "Открыть информацию о заявке"
+    }
+}
+
+private final class BookingRequestDetails: BookingSheet {
+    private let request: NativeRequest?
+    private let action: (String) -> Void
+    private var rows: [(String, String)] {
+        guard let request else { return [] }
+        var rows = [("Название", request.title), ("Аудитория", request.room), ("Начало", request.start),
+                    ("Конец", request.end), ("Статус", request.statusLabel)]
+        if let reason = request.reason, !reason.isEmpty { rows.append(("Причина отмены", reason)) }
+        return rows
+    }
+    private var actions: [(String, String)] {
+        guard let request else { return [] }
+        var result: [(String, String)] = []
+        if request.canApprove { result.append(("approve", "Одобрить заявку")) }
+        if request.canCancel { result.append(("cancel", "Отменить заявку")) }
+        return result
+    }
+    init(value: String, action: @escaping (String) -> Void, close: @escaping () -> Void) {
+        request = NativeRequest.decode(value); self.action = action
+        super.init(close: close); title = "Заявка"
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        navigationItem.leftBarButtonItem?.title = "Закрыть"
+    }
+    override func numberOfSections(in tableView: UITableView) -> Int { actions.isEmpty ? 1 : 2 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { section == 0 ? rows.count : actions.count }
+    override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
+        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
+        if path.section == 0 {
+            cell.textLabel?.text = rows[path.row].0
+            cell.detailTextLabel?.text = rows[path.row].1
+            cell.detailTextLabel?.font = .preferredFont(forTextStyle: .body)
+            cell.detailTextLabel?.numberOfLines = 0
+            cell.selectionStyle = .none
+            if path.row == 4 { cell.detailTextLabel?.textColor = request?.color; cell.imageView?.image = UIImage(systemName: request?.icon ?? "clock"); cell.imageView?.tintColor = request?.color }
+        } else {
+            cell.textLabel?.text = actions[path.row].1
+            cell.textLabel?.textColor = actions[path.row].0 == "cancel" ? .systemRed : accent
+        }
+        cell.textLabel?.adjustsFontForContentSizeCategory = true
+        cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
+        return cell
+    }
+    override func tableView(_ tableView: UITableView, didSelectRowAt path: IndexPath) {
+        guard path.section == 1, !finished else { return }
+        finished = true
+        let selected = actions[path.row].0
+        dismiss(animated: true) { self.action(selected) }
     }
 }

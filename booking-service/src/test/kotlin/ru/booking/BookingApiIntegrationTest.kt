@@ -467,7 +467,7 @@ class BookingApiIntegrationTest
             val slot = input(createRoom())
             val pendingId = body(postRequest(slot, participant.key))["id"].asLong()
             val pending = "/api/booking-requests/$pendingId/cancel"
-            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, pending, apiKey = participant.key).statusCode)
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, pending, apiKey = createParticipant().key).statusCode)
             assertEquals("CANCELLED", body(request(HttpMethod.PUT, pending))["status"].asText())
 
             val approvedId = body(postRequest(slot, participant.key))["id"].asLong()
@@ -481,6 +481,26 @@ class BookingApiIntegrationTest
             assertEquals("CANCELLED", cancelled["status"].asText())
             assertEquals("Перенос встречи", cancelled["cancellationReason"].asText())
             assertEquals(cancelled, body(request(HttpMethod.PUT, cancelPath)))
+            assertEquals(HttpStatus.NOT_FOUND, get("/api/bookings/$bookingId").statusCode)
+            assertEquals(HttpStatus.CREATED, createBooking(slot).statusCode)
+        }
+
+        @Test
+        fun `participant can cancel own pending and approved requests but cannot cancel another user request`() {
+            val participant = createParticipant()
+            val other = createParticipant()
+            val slot = input(createRoom())
+            val pendingId = body(postRequest(slot, participant.key))["id"].asLong()
+            val pending = "/api/booking-requests/$pendingId/cancel"
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, pending, apiKey = other.key).statusCode)
+            assertEquals("CANCELLED", body(request(HttpMethod.PUT, pending, apiKey = participant.key))["status"].asText())
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, pending, apiKey = other.key).statusCode)
+            assertEquals(HttpStatus.OK, request(HttpMethod.PUT, pending, apiKey = participant.key).statusCode)
+            val approvedId = body(postRequest(slot, participant.key))["id"].asLong()
+            val bookingId = body(approve(approvedId))["bookingId"].asLong()
+            val path = "/api/booking-requests/$approvedId/cancel"
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, path, apiKey = other.key).statusCode)
+            assertEquals("CANCELLED", body(request(HttpMethod.PUT, path, apiKey = participant.key))["status"].asText())
             assertEquals(HttpStatus.NOT_FOUND, get("/api/bookings/$bookingId").statusCode)
             assertEquals(HttpStatus.CREATED, createBooking(slot).statusCode)
         }

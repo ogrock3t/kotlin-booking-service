@@ -1,5 +1,6 @@
 package ru.booking.mobile
 
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -7,13 +8,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.ktor.http.Url
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.LocalDate
 
-internal enum class Screen { Connection, Rooms, Schedule, Reservation, Requests, NewRoom, EditRoom }
+internal enum class Screen { Connection, Rooms, Schedule, Reservation, Requests, NewRoom, EditRoom, Profile }
 
 internal sealed interface Load<out T> {
     data object Loading : Load<Nothing>
@@ -46,6 +47,18 @@ internal class BookingViewModel(
         private set
     var loadedScheduleDate by mutableStateOf<LocalDate?>(null)
         private set
+    private val pages = PageLoader(api)
+    var catalogBookings by mutableStateOf<Map<Long, Load<List<Booking>>>>(emptyMap())
+        private set
+    var gallery by mutableStateOf<GalleryPage?>(null)
+        private set
+    var intervalBookings by mutableStateOf<Map<LocalDate, Load<List<Booking>>>>(emptyMap())
+        private set
+    var selectedRequest by mutableStateOf<ReservationRequest?>(null)
+        private set
+    var pullRefreshing by mutableStateOf(false)
+        private set
+    private var requestedDate: LocalDate? = null
     private var readJob: Job? = null
     private var readGeneration = 0
 
@@ -124,11 +137,22 @@ internal class BookingViewModel(
         passwordError = if (secret.isEmpty()) "Введите пароль." else null
         if (loginError != null || passwordError != null) return
         perform {
-            actor = api.signIn(base, name, secret)
-            login = name
-            password = ""
-            screen = Screen.Rooms
-            fetchRooms()
+            val session = api.signIn(base, name, secret)
+            val prepared = coroutineScope {
+                val catalog = async { pages.catalog() }
+                val inbox = async { api.requests(0) }
+                catalog.await() to inbox.await()
+            }
+            Snapshot.withMutableSnapshot {
+                actor = session
+                login = name
+                password = ""
+                rooms = Load.Data(prepared.first.rooms)
+                catalogBookings = prepared.first.bookings
+                requests = Load.Data(prepared.second)
+                requestPage = 0
+                screen = Screen.Rooms
+            }
         }
     }
 
@@ -139,6 +163,10 @@ internal class BookingViewModel(
     private fun resetSession() {
         cancelRead()
         confirmation = null
+        selectedRequest = null
+        gallery = null
+        catalogBookings = emptyMap()
+        intervalBookings = emptyMap()
         api.signOut()
         actor = null
         rooms = Load.Loading
@@ -169,9 +197,9 @@ internal class BookingViewModel(
             val created = api.createRoom(input)
             fetchRooms()
             room = created
-            date = serverNow().date
-            screen = Screen.Schedule
-            fetchSchedule(created, date)
+            val day = serverNow().date
+            val prepared = pages.schedule(created, day, null)
+            publishSchedule(created, day, prepared)
             success = "Аудитория добавлена. Можно загрузить фотографии."
         }
     }
@@ -187,9 +215,10 @@ internal class BookingViewModel(
         val selected = room ?: return
         if (busy || actor?.isAdmin != true) return
         perform {
-            room = api.updateRoom(selected.id, input)
+            val edited = api.updateRoom(selected.id, input)
+            val prepared = pages.schedule(edited, date, gallery)
             fetchRooms()
-            screen = Screen.Schedule
+            publishSchedule(edited, date, prepared)
             success = "Изменения сохранены."
         }
     }
@@ -215,38 +244,58 @@ internal class BookingViewModel(
         cancelRead()
         clearFeedback()
         screen = Screen.Rooms
-        if (rooms !is Load.Data) refresh()
+        read { fetchRooms() }
+    }
+
+    fun openProfile() {
+        if (busy || actor == null) return
+        cancelRead()
+        clearFeedback()
+        screen = Screen.Profile
     }
 
     fun openSchedule(selected: Room, selectedDate: LocalDate = serverNow().date) {
-        if (busy || actor == null) return
-        if (selectedDate < serverNow().date) return
-        if (room?.id != selected.id) { schedule = Load.Loading; loadedScheduleDate = null }
-        room = selected
-        date = selectedDate
-        screen = Screen.Schedule
-        read { fetchSchedule(selected, selectedDate) }
+        if (busy || actor == null || selectedDate < serverNow().date) return
+        read(targetDate = selectedDate) {
+            val prepared = pages.schedule(selected, selectedDate, gallery)
+            publishSchedule(selected, selectedDate, prepared)
+        }
     }
 
     fun changeDate(value: LocalDate) {
         val current = room ?: return
-        if (value != date) openSchedule(current, value)
+        if (value != date || refreshing) openSchedule(current, value)
     }
 
-    fun openRequests(page: Int = 0) {
+    fun stepDate(offset: Int) { changeDate((requestedDate ?: date).plusDays(offset)) }
+
+    fun openRequests(page: Int = requestPage, fromPull: Boolean = false) {
         if (busy || actor == null || page < 0) return
-        screen = Screen.Requests
-        if (page != requestPage) requests = Load.Loading
-        requestPage = page
-        read { fetchRequests(page) }
+        val cached = (requests as? Load.Data)?.value?.takeIf { it.page == page }
+        if (cached != null) {
+            cancelRead()
+            clearFeedback()
+            screen = Screen.Requests
+        }
+        read(fromPull = fromPull) {
+            val prepared = api.requests(page)
+            Snapshot.withMutableSnapshot {
+                requests = Load.Data(prepared)
+                requestPage = page
+                screen = Screen.Requests
+            }
+        }
     }
 
-    fun refresh() {
+    fun refresh(fromPull: Boolean = false) {
         if (busy) return
         when (screen) {
-            Screen.Rooms -> read { fetchRooms() }
-            Screen.Schedule -> room?.let { selected -> read { fetchSchedule(selected, date) } }
-            Screen.Requests -> openRequests(requestPage)
+            Screen.Rooms -> read(fromPull = fromPull) { fetchRooms() }
+            Screen.Schedule -> room?.let { selected -> read(fromPull = fromPull) {
+                val prepared = pages.schedule(selected, date, null)
+                publishSchedule(selected, date, prepared)
+            } }
+            Screen.Requests -> openRequests(requestPage, fromPull)
             else -> Unit
         }
     }
@@ -255,6 +304,7 @@ internal class BookingViewModel(
         if (busy) return
         when (screen) {
             Screen.Reservation -> {
+                cancelRead()
                 clearFeedback()
                 screen = Screen.Schedule
             }
@@ -265,54 +315,58 @@ internal class BookingViewModel(
         }
     }
 
-    private val previewLimit = Semaphore(3)
-
-    suspend fun preview(roomId: Long, day: LocalDate): Load<List<Booking>> =
-        previewLimit.withPermit {
-            try {
-                Load.Data(api.schedule(roomId, day))
-            } catch (failure: ApiFailure) {
-                Load.Error(failure.userMessage)
-            }
-        }
-
     fun openReservation(slot: Slot? = null) {
         val selected = room ?: return
         if (busy || refreshing || !scheduleReady || date < serverNow().date) return
-        if (draft?.room?.id != selected.id || draft?.startDate != date) {
-            resetDraft()
-            draft = ReservationDraft(selected, date)
+        var next = draft?.takeIf { it.room.id == selected.id && it.startDate == date } ?: ReservationDraft(selected, date)
+        if (slot != null) next = next.at(date, slot)
+        val preparedDraft = next
+        read {
+            val prepared = pages.reservation(preparedDraft)
+            Snapshot.withMutableSnapshot {
+                draft = preparedDraft
+                intervalBookings = prepared
+                showDraftErrors = false
+                screen = Screen.Reservation
+            }
         }
-        if (slot != null) draft = draft?.at(date, slot)
-        clearFeedback()
-        screen = Screen.Reservation
     }
 
     fun editDraft(update: (ReservationDraft) -> ReservationDraft) {
-        if (busy || error?.outcomeUnknown == true) return
-        draft = draft?.let(update)
-        error = null
+        if (busy || refreshing || error?.outcomeUnknown == true) return
+        val previous = draft ?: return
+        val next = update(previous)
+        if (next.startDate != previous.startDate || next.endDate != previous.endDate) {
+            read {
+                val prepared = pages.reservation(next, intervalBookings)
+                Snapshot.withMutableSnapshot { draft = next; intervalBookings = prepared }
+            }
+        } else {
+            draft = next
+            error = null
+        }
     }
 
     fun submit() {
         val current = draft ?: return
         val session = actor ?: return
-        if (busy) return
+        if (busy || refreshing) return
         showDraftErrors = true
         val input = current.validate().input ?: return
         perform {
             api.submit(input, session.isAdmin)
-            resetDraft()
             if (session.isAdmin) {
-                date = current.startDate
-                screen = Screen.Schedule
+                val prepared = pages.schedule(current.room, current.startDate, gallery)
+                Snapshot.withMutableSnapshot {
+                    publishSchedule(current.room, current.startDate, prepared)
+                    resetDraft()
+                }
                 success = "Бронь создана."
-                fetchSchedule(current.room, date)
             } else {
                 requestPage = 0
-                screen = Screen.Requests
+                val prepared = api.requests(0)
+                Snapshot.withMutableSnapshot { requests = Load.Data(prepared); screen = Screen.Requests; resetDraft() }
                 success = "Заявка отправлена и ждёт одобрения."
-                fetchRequests(requestPage)
             }
         }
     }
@@ -336,10 +390,20 @@ internal class BookingViewModel(
     }
 
     fun askToCancelRequest(request: ReservationRequest) {
-        if (!busy && actor?.isAdmin == true && request.status != RequestStatus.CANCELLED) {
+        if (!busy && canCancelRequest(request)) {
             confirmation = Confirmation.CancelRequest(request)
         }
     }
+
+    fun canCancelRequest(request: ReservationRequest): Boolean = actor?.let {
+        request.status != RequestStatus.CANCELLED && (it.isAdmin || it.id == request.userId)
+    } == true
+
+    fun openRequest(request: ReservationRequest) { if (!busy) selectedRequest = request }
+    fun dismissRequest() { selectedRequest = null }
+
+    suspend fun reloadGallery(id: Long): GalleryPage = pages.gallery(id).also { gallery = it }
+    fun cachedPhoto(id: Long, photo: Long) = gallery?.takeIf { it.roomId == id }?.images?.get(photo)
 
     fun dismissConfirmation() {
         confirmation = null
@@ -349,16 +413,19 @@ internal class BookingViewModel(
         if (busy) return
         val action = confirmation ?: return
         confirmation = null
+        selectedRequest = null
         if (action == Confirmation.Logout) { resetSession(); return }
         perform {
             when (action) {
                 Confirmation.Logout -> Unit
                 is Confirmation.DeleteRoom -> {
                     api.deleteRoom(action.room.id)
-                    room = null
-                    resetDraft()
-                    screen = Screen.Rooms
                     fetchRooms()
+                    Snapshot.withMutableSnapshot {
+                        room = null
+                        resetDraft()
+                        screen = Screen.Rooms
+                    }
                     success = "Аудитория удалена."
                 }
                 is Confirmation.Cancel -> {
@@ -368,13 +435,13 @@ internal class BookingViewModel(
                 }
                 is Confirmation.CancelRequest -> {
                     api.cancelRequest(action.request.id, reason?.trim()?.takeIf(String::isNotEmpty))
-                    success = "Заявка отменена."
                     fetchRequests(requestPage)
+                    success = "Заявка отменена."
                 }
                 is Confirmation.Approve -> {
                     api.approve(action.request.id)
-                    success = "Заявка одобрена. Бронь появилась в расписании."
                     fetchRequests(requestPage)
+                    success = "Заявка одобрена. Бронь появилась в расписании."
                 }
             }
         }
@@ -407,12 +474,16 @@ internal class BookingViewModel(
         readJob?.cancel()
         readJob = null
         refreshing = false
+        pullRefreshing = false
+        requestedDate = null
     }
 
-    private fun read(block: suspend () -> Unit) {
+    private fun read(fromPull: Boolean = false, targetDate: LocalDate? = null, block: suspend () -> Unit) {
         cancelRead()
         val generation = readGeneration
         refreshing = true
+        pullRefreshing = fromPull
+        requestedDate = targetDate
         clearFeedback()
         readJob = viewModelScope.launch {
             try {
@@ -423,19 +494,37 @@ internal class BookingViewModel(
                 if (failure.sessionExpired) resetSession()
                 error = failure
             } finally {
-                if (generation == readGeneration) refreshing = false
+                if (generation == readGeneration) {
+                    refreshing = false
+                    pullRefreshing = false
+                    requestedDate = null
+                }
             }
         }
     }
 
     private suspend fun fetchRooms() {
-        rooms = load(rooms) { api.rooms() }
-        catalogRevision++
+        val prepared = pages.catalog()
+        Snapshot.withMutableSnapshot {
+            rooms = Load.Data(prepared.rooms)
+            catalogBookings = prepared.bookings
+            catalogRevision++
+        }
     }
 
     private suspend fun fetchSchedule(selected: Room, selectedDate: LocalDate) {
-        schedule = load(schedule) { api.schedule(selected.id, selectedDate) }
-        if (schedule is Load.Data && error == null) loadedScheduleDate = selectedDate
+        publishSchedule(selected, selectedDate, pages.schedule(selected, selectedDate, gallery))
+    }
+
+    private fun publishSchedule(selected: Room, selectedDate: LocalDate, prepared: SchedulePage) {
+        Snapshot.withMutableSnapshot {
+            room = selected
+            date = selectedDate
+            schedule = Load.Data(prepared.bookings)
+            loadedScheduleDate = selectedDate
+            gallery = prepared.gallery
+            screen = Screen.Schedule
+        }
     }
 
     private suspend fun fetchRequests(page: Int) {

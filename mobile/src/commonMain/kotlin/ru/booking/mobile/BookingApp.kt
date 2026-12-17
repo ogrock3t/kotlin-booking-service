@@ -92,11 +92,11 @@ internal fun BookingApp(model: BookingViewModel) {
                     AppBar(model)
                 }
                 val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-                val hasTabs = model.screen == Screen.Rooms || model.screen == Screen.Requests
+                val hasTabs = model.screen == Screen.Rooms || model.screen == Screen.Requests || model.screen == Screen.Profile
                 if (model.busy) {
                     val apple = LocalAppleControls.current
                     if (apple == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    else if (!model.screen.refreshable) apple.Spinner()
+                    else if (model.screen == Screen.Connection) apple.Spinner()
                 }
                 val catalogState = key(model.actor?.id) { androidx.compose.runtime.saveable.rememberSaveableStateHolder() }
                 key(model.screen) {
@@ -114,6 +114,7 @@ internal fun BookingApp(model: BookingViewModel) {
                                 Screen.Schedule -> ScheduleScreen(model)
                                 Screen.Reservation -> ReservationScreen(model)
                                 Screen.Requests -> RequestsScreen(model)
+                                Screen.Profile -> ProfileScreen(model)
                             }
                         }
                     }
@@ -124,6 +125,13 @@ internal fun BookingApp(model: BookingViewModel) {
                     Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.safeDrawing))
                 }
             }
+        }
+        val apple = LocalAppleControls.current
+        model.selectedRequest?.let { request ->
+            if (apple != null) apple.RequestDetails(model.present(request), { action ->
+                model.dismissRequest()
+                if (action == "approve") model.askToApprove(request) else if (action == "cancel") model.askToCancelRequest(request)
+            }, model::dismissRequest)
         }
         model.confirmation?.let { ConfirmationDialog(it, model) }
     }
@@ -142,14 +150,14 @@ private fun PageContainer(model: BookingViewModel, modifier: Modifier, content: 
     val state = rememberPullToRefreshState()
     val apple = LocalAppleControls.current
     PullToRefreshBox(
-        isRefreshing = model.refreshing,
-        onRefresh = { if (!model.busy && !model.refreshing) model.refresh() },
+        isRefreshing = if (apple == null) model.refreshing else model.pullRefreshing,
+        onRefresh = { if (!model.busy && !model.refreshing) model.refresh(fromPull = true) },
         modifier = modifier,
         state = state,
         indicator = {
             if (apple == null) {
                 PullToRefreshDefaults.Indicator(state, model.refreshing, Modifier.align(Alignment.TopCenter))
-            } else if (model.refreshing || state.distanceFraction > 0.1f) {
+            } else if (model.pullRefreshing || state.distanceFraction > 0.1f) {
                 Box(Modifier.align(Alignment.TopCenter)) { apple.Spinner() }
             }
         },
@@ -171,13 +179,6 @@ private fun AppBar(model: BookingViewModel) {
             }
             if (model.canGoBack) {
                 apple.Icon("chevron.left", "Назад", !model.busy, model::goBack)
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                apple.Icon("rectangle.portrait.and.arrow.right", "Выйти", !model.busy, model::askToDisconnect)
             }
         }
         return
@@ -207,6 +208,9 @@ private fun AppNavigation(model: BookingViewModel) {
             model.screen == Screen.Requests, { if (model.screen != Screen.Requests) model.openRequests() },
             { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Заявки") }, enabled = !model.busy,
         )
+        NavigationBarItem(model.screen == Screen.Profile, model::openProfile, { Icon(Icons.Default.Person, null) },
+            label = { Text("Профиль") }, enabled = !model.busy)
+
     }
 }
 
@@ -350,4 +354,18 @@ private fun ConfirmationDialog(action: Confirmation, model: BookingViewModel) {
             TextButton(onClick = model::dismissConfirmation) { Text("Назад") }
         },
     )
+}
+
+@Composable
+private fun ProfileScreen(model: BookingViewModel) {
+    val actor = model.actor ?: return
+    PageTitle("Профиль")
+    val role = if (actor.isAdmin) "Администратор" else "Участник"
+    val apple = LocalAppleControls.current
+    if (apple != null) apple.Profile(actor.name, role, model::askToDisconnect)
+    else Panel {
+        Text(actor.name, style = MaterialTheme.typography.titleLarge)
+        MutedText(role)
+        ActionButton("Выйти из аккаунта", model::askToDisconnect, enabled = !model.busy, style = ActionStyle.Destructive)
+    }
 }

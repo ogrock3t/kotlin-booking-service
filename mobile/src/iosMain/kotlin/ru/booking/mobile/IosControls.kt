@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
+import androidx.compose.ui.viewinterop.UIKitViewController
 import androidx.compose.ui.viewinterop.UIKitView
 import com.mohamedrejeb.calf.ui.progress.AdaptiveCircularProgressIndicator
 import kotlinx.datetime.LocalDate
@@ -28,7 +29,7 @@ import platform.UIKit.UIDevice
 
 internal class IosControls(
     private val makeButton: (String, String, () -> Unit) -> UIButton,
-    private val makeTabs: (() -> Unit, () -> Unit) -> UITabBar,
+    private val makeTabs: (() -> Unit, () -> Unit, () -> Unit) -> UITabBar,
     private val showDate: (String, String, (String) -> Unit) -> UIViewController,
     private val showTime: (String, Int, (String) -> Unit) -> UIViewController,
     private val showEquipment: (List<String>, List<String>, (List<String>) -> Unit, () -> Unit) -> UIViewController,
@@ -41,11 +42,11 @@ internal class IosControls(
         val glass = remember { UIDevice.currentDevice.systemVersion.substringBefore('.').toInt() >= 26 }
         val bottom = with(LocalDensity.current) { WindowInsets.safeDrawing.getBottom(this).toDp() }
         UIKitView(
-            factory = { makeTabs(model::openRooms) { if (model.screen != Screen.Requests) model.openRequests() } },
+            factory = { makeTabs(model::openRooms, { if (model.screen != Screen.Requests) model.openRequests() }, model::openProfile) },
             modifier = Modifier.fillMaxWidth().height((if (glass) 64.dp else 49.dp) + bottom),
             update = { bar ->
                 bar.userInteractionEnabled = !model.busy
-                val index = if (model.screen == Screen.Rooms) 0 else 1
+                val index = when (model.screen) { Screen.Rooms -> 0; Screen.Requests -> 1; else -> 2 }
                 bar.selectedItem = bar.items?.get(index) as? UITabBarItem
             },
             properties = UIKitInteropProperties(isNativeAccessibilityEnabled = true),
@@ -177,10 +178,48 @@ internal class IosControls(
     }
 
     @Composable
-    override fun Photos(urls: List<String>, index: Int, close: () -> Unit) {
+    override fun Photos(urls: List<String>, images: List<String>, index: Int, close: () -> Unit) {
         val currentClose by rememberUpdatedState(close)
         DisposableEffect(Unit) {
-            val controller = native.photos(urls, index) { currentClose() }
+            val controller = native.photos(urls, images, index) { currentClose() }
+            onDispose { controller.dismissViewControllerAnimated(false, null) }
+        }
+    }
+
+    @Composable
+    override fun Profile(name: String, role: String, logout: () -> Unit) {
+        val currentLogout by rememberUpdatedState(logout)
+        UIKitViewController(factory = { native.profile(name, role) { currentLogout() } },
+            modifier = Modifier.fillMaxWidth().height(360.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)),
+            properties = UIKitInteropProperties(isNativeAccessibilityEnabled = true))
+    }
+
+    @Composable
+    override fun Toggle(label: String, value: Boolean, enabled: Boolean, modifier: Modifier, change: (Boolean) -> Unit) {
+        val currentChange by rememberUpdatedState(change)
+        UIKitView(factory = { native.toggle(label, value) { currentChange(it) } }, modifier = modifier,
+            update = { native.updateToggle(it, value, enabled) },
+            properties = UIKitInteropProperties(isNativeAccessibilityEnabled = true))
+    }
+
+    @Composable
+    override fun RequestCard(value: String, enabled: Boolean, click: () -> Unit) {
+        val currentClick by rememberUpdatedState(click)
+        val scale = LocalDensity.current.fontScale
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val height = remember(value, maxWidth, scale) { native.requestCardHeight(value, maxWidth.value.toDouble()).toFloat().dp }
+            UIKitView(factory = { native.requestCard(value) { currentClick() } }, Modifier.fillMaxWidth().height(height),
+                update = { native.updateRequestCard(it, value, enabled) },
+                properties = UIKitInteropProperties(isNativeAccessibilityEnabled = true))
+        }
+    }
+
+    @Composable
+    override fun RequestDetails(value: String, action: (String) -> Unit, close: () -> Unit) {
+        val currentAction by rememberUpdatedState(action)
+        val currentClose by rememberUpdatedState(close)
+        DisposableEffect(Unit) {
+            val controller = native.requestDetails(value, { currentAction(it) }, { currentClose() })
             onDispose { controller.dismissViewControllerAnimated(false, null) }
         }
     }

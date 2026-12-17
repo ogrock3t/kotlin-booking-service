@@ -35,7 +35,10 @@ internal fun RoomFilters(
     // Preserve a single line even with large accessibility fonts.
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilterPill("Свободно", 96.dp, free, if (free) "Включено" else "Выключено", false, toggleFree)
+        val apple = LocalAppleControls.current
+        if (apple != null) apple.Toggle("Свободно", free, true,
+            Modifier.width(174.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)).height(44.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))) { toggleFree() }
+        else FilterPill("Свободно", 96.dp, free, if (free) "Включено" else "Выключено", false, toggleFree)
         FilterPill(if (seats == 0) "Места" else "От $seats", 84.dp, seats > 0,
             if (seats > 0) "Минимум мест: $seats" else "Любая вместимость") { showSeats = true }
         if (options.isNotEmpty() || equipment.isNotEmpty()) {

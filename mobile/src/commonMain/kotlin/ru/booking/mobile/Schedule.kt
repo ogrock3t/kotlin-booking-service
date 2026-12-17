@@ -11,7 +11,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,7 +53,7 @@ internal fun Timeline(model: BookingViewModel, bookings: List<Booking>) {
     val busy = bookings.sortedBy { it.startTime }.filter { it.slot(day).length > 0 }
     val slots = busy.map { it.slot(day) }
     val free = gaps(slots, if (today) current+1 else current)
-    Panel(Modifier.alpha(if (model.refreshing || !model.scheduleReady) 0.55f else 1f)) {
+    Panel {
         DayScale(slots, if (today) current else null)
         MutedText("Мятный — свободно, серый — занято · МСК")
         val hours = (0..23).filter { hour -> free.any { it.from <= hour*60 && it.until >= (hour+1)*60 } }
@@ -96,25 +95,16 @@ internal fun Timeline(model: BookingViewModel, bookings: List<Booking>) {
 }
 
 @Composable
-private fun preview(model: BookingViewModel, id: Long, day: LocalDate): Load<List<Booking>> {
-    var data by remember(id, day, model.error) { mutableStateOf<Load<List<Booking>>>(Load.Loading) }
-    LaunchedEffect(id, day, model.error) {
-        data = model.preview(id, day)
-    }
-    return data
-}
-
-@Composable
 internal fun IntervalReview(model: BookingViewModel, draft: ReservationDraft, enabled: Boolean) {
     val selected = draft.interval() ?: return
     Text("Длительность · ${duration(selected.length)}", style = MaterialTheme.typography.titleMedium)
     val now = currentMinute()
     val count = (selected.until - 1) / 1440 + 1
     var conflict = false
-    val first = preview(model, draft.room.id, draft.startDate)
+    val first = model.intervalBookings[draft.startDate] ?: return
     for (offset in 0 until minOf(count, 7)) {
         val day = draft.startDate.plusDays(offset)
-        val data = if (offset == 0) first else preview(model, draft.room.id, day)
+        val data = model.intervalBookings[day] ?: return
         val range = Slot(maxOf(0, selected.from - offset*1440), minOf(1440, selected.until - offset*1440))
         when (data) {
             is Load.Data -> {
@@ -127,7 +117,7 @@ internal fun IntervalReview(model: BookingViewModel, draft: ReservationDraft, en
                 }
             }
             is Load.Error -> MutedText("Не удалось проверить ${day.label()}. Интервал проверит сервер.")
-            Load.Loading -> MutedText("Проверяем занятость…")
+            Load.Loading -> Unit
         }
     }
     if (count > 7) MutedText("Показаны первые 7 дней. Весь интервал проверит сервер.")
@@ -138,7 +128,7 @@ internal fun IntervalReview(model: BookingViewModel, draft: ReservationDraft, en
     val today = suggestions(first.value.map { it.slot(day) }, minimum, length, selected.from)
     val target = if (today.isEmpty()) day.plusDays(1) else day
     val options = if (today.isNotEmpty()) today else {
-        val next = preview(model, draft.room.id, target) as? Load.Data ?: return
+        val next = model.intervalBookings[target] as? Load.Data ?: return
         suggestions(next.value.map { it.slot(target) }, maxOf(0, now.minuteOn(target)+1), length, selected.from)
     }
     if (options.isEmpty()) return
