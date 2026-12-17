@@ -40,7 +40,7 @@ write("booking-service.env", {
     "USER_TLS_CA_BASE64": encoded("ca.pem"),
     "USER_CLIENT_TLS_CERT_BASE64": encoded("booking.pem"),
     "USER_CLIENT_TLS_KEY_BASE64": encoded("booking-key.pem"),
-    "USER_GRPC_HOST": "user-service.railway.internal",
+    "USER_SERVICE_HOST": "user-service.railway.internal",
     "USER_GRPC_PORT": "9091",
     "USER_RPC_TIMEOUT_MS": "8000",
 })
