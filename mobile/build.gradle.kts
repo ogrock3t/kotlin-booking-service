@@ -24,6 +24,7 @@ kotlin {
         commonTest.dependencies { implementation(kotlin("test")) }
         commonMain.dependencies {
             implementation(compose.foundation)
+            implementation("com.mohamedrejeb.calf:calf-file-picker:0.9.0")
             implementation("org.jetbrains.compose.material:material-icons-core:1.7.3")
             implementation(compose.material3)
             implementation(compose.ui)

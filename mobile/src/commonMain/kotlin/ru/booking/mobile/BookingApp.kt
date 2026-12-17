@@ -96,6 +96,7 @@ internal fun BookingApp(model: BookingViewModel) {
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             when (model.screen) {
+                                Screen.NewRoom -> NewRoomScreen(model)
                                 Screen.Connection -> ConnectionScreen(model)
                                 Screen.Rooms -> catalogState.SaveableStateProvider("catalog") { RoomsScreen(model) }
                                 Screen.Schedule -> ScheduleScreen(model)

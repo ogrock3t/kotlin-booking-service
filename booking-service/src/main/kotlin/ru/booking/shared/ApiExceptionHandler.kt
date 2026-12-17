@@ -23,6 +23,9 @@ import ru.booking.booking.user.UserServiceException
 class ApiExceptionHandler {
     private val log = LoggerFactory.getLogger(javaClass)
 
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException::class)
+    fun photoTooLarge() = response(HttpStatus.PAYLOAD_TOO_LARGE, "Фото должно быть не больше 2 МБ.")
+
     @ExceptionHandler(NotFoundException::class)
     fun notFound(error: NotFoundException) = response(HttpStatus.NOT_FOUND, error.message!!)
 
@@ -58,6 +61,7 @@ class ApiExceptionHandler {
         HttpMessageNotReadableException::class,
         MethodArgumentTypeMismatchException::class,
         MissingServletRequestParameterException::class,
+        org.springframework.web.multipart.support.MissingServletRequestPartException::class,
         ConstraintViolationException::class,
     )
     fun malformedRequest() = response(HttpStatus.BAD_REQUEST, "Invalid request parameters or body")

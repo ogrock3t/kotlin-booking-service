@@ -1,5 +1,6 @@
 package ru.booking.booking.room
 
+import com.google.protobuf.ByteString
 import com.google.protobuf.Empty
 import io.grpc.ManagedChannelBuilder
 import io.grpc.Status
@@ -12,6 +13,9 @@ import ru.booking.contract.rooms.v1.RoomCatalogGrpcKt.RoomCatalogCoroutineStub
 import ru.booking.contract.rooms.v1.RoomData
 import ru.booking.contract.rooms.v1.RoomDetails
 import ru.booking.contract.rooms.v1.RoomId
+import ru.booking.contract.rooms.v1.RoomPhoto
+import ru.booking.contract.rooms.v1.RoomPhotoId
+import ru.booking.contract.rooms.v1.RoomPhotoUpload
 import ru.booking.contract.rooms.v1.UpdateRoomRequest
 import ru.booking.room.Room
 import ru.booking.room.RoomInput
@@ -29,6 +33,33 @@ class RoomCatalogClient(
 ) {
     private val channel = ManagedChannelBuilder.forAddress(host, port).usePlaintext().build()
     private val stub = RoomCatalogCoroutineStub(channel)
+
+    suspend fun photos(id: Long): List<RoomPhoto> = call(retry = true) { listPhotos(roomId(id)).photosList }
+
+    suspend fun photo(
+        room: Long,
+        id: Long,
+    ): RoomPhoto =
+        call(retry = true) {
+            getPhoto(RoomPhotoId.newBuilder().setRoomId(room).setId(id).build())
+        }
+
+    suspend fun uploadPhoto(
+        room: Long,
+        bytes: ByteArray,
+    ): RoomPhoto =
+        call(retry = false) {
+            uploadPhoto(RoomPhotoUpload.newBuilder().setRoomId(room).setContent(ByteString.copyFrom(bytes)).build())
+        }
+
+    suspend fun removePhoto(
+        room: Long,
+        id: Long,
+    ) {
+        call(retry = false) {
+            deletePhoto(RoomPhotoId.newBuilder().setRoomId(room).setId(id).build())
+        }
+    }
 
     suspend fun findAll(): List<Room> = call(retry = true) { listRooms(Empty.getDefaultInstance()).roomsList.map { it.toRoom() } }
 

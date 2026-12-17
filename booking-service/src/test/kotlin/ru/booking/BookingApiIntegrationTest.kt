@@ -80,6 +80,57 @@ class BookingApiIntegrationTest
         }
 
         @Test
+        fun `admin creates room and manages photos while participant can only view`() {
+            val participant = createParticipant()
+            val roomBody = """{"name":"Photo room","capacity":17,"description":"Проектор и доска"}"""
+            assertEquals(HttpStatus.UNAUTHORIZED, request(HttpMethod.POST, "/api/rooms", roomBody, null).statusCode)
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.POST, "/api/rooms", roomBody, participant.key).statusCode)
+            val created = request(HttpMethod.POST, "/api/rooms", roomBody)
+            assertEquals(HttpStatus.CREATED, created.statusCode)
+            val room = body(created)["id"].asLong()
+            val output = java.io.ByteArrayOutputStream()
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(16, 12, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", output)
+            val bytes = output.toByteArray()
+
+            fun upload(
+                data: ByteArray,
+                key: String? = ADMIN_KEY,
+            ): ResponseEntity<String> {
+                val resource =
+                    object : org.springframework.core.io.ByteArrayResource(data) {
+                        override fun getFilename() = "room.png"
+                    }
+                val parts = org.springframework.util.LinkedMultiValueMap<String, Any>()
+                parts.add("file", resource)
+                val headers =
+                    HttpHeaders().apply {
+                        contentType = MediaType.MULTIPART_FORM_DATA
+                        key?.let { setBearerAuth(it) }
+                    }
+                return http.postForEntity("/api/rooms/$room/photos", HttpEntity(parts, headers), String::class.java)
+            }
+            assertEquals(HttpStatus.UNAUTHORIZED, upload(bytes, null).statusCode)
+            assertEquals(HttpStatus.FORBIDDEN, upload(bytes, participant.key).statusCode)
+            assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, upload(ByteArray(2 * 1024 * 1024 + 1)).statusCode)
+            assertEquals(HttpStatus.BAD_REQUEST, upload("not an image".toByteArray()).statusCode)
+            val uploaded = upload(bytes)
+            assertEquals(HttpStatus.CREATED, uploaded.statusCode, uploaded.body)
+            val url = body(uploaded)["url"].asText()
+            assertEquals(1, body(get("/api/rooms/$room/photos")).size())
+            val downloaded = http.getForEntity(url, ByteArray::class.java)
+            assertEquals(HttpStatus.OK, downloaded.statusCode)
+            org.junit.jupiter.api.Assertions.assertArrayEquals(bytes, downloaded.body)
+            assertEquals(MediaType.IMAGE_PNG, downloaded.headers.contentType)
+            assertEquals(HttpStatus.FORBIDDEN, delete(url, participant.key).statusCode)
+            repeat(4) { assertEquals(HttpStatus.CREATED, upload(bytes).statusCode) }
+            assertEquals(HttpStatus.BAD_REQUEST, upload(bytes).statusCode)
+            assertEquals(HttpStatus.NO_CONTENT, delete(url).statusCode)
+            assertEquals(HttpStatus.NOT_FOUND, get(url).statusCode)
+            assertEquals(HttpStatus.NO_CONTENT, delete("/api/rooms/$room").statusCode)
+            assertEquals(HttpStatus.NOT_FOUND, get("/api/rooms/$room/photos").statusCode)
+        }
+
+        @Test
         fun `Swagger UI documents the public REST operations`() {
             val swagger = get("/swagger-ui/index.html")
             assertEquals(HttpStatus.OK, swagger.statusCode)

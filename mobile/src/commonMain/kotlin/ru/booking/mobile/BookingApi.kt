@@ -1,5 +1,10 @@
 package ru.booking.mobile
 
+import io.ktor.client.call.body
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpRequestTimeoutException
@@ -31,6 +36,12 @@ internal data class Actor(val id: Long, val name: String, val role: Role) {
 
 @Serializable
 internal data class Room(val id: Long, val name: String, val capacity: Int, val description: String)
+
+@Serializable
+internal data class RoomPhoto(val id: Long, val url: String)
+
+@Serializable
+internal data class NewRoom(val name: String, val capacity: Int, val description: String)
 
 @Serializable
 internal data class Booking(
@@ -107,6 +118,24 @@ internal class BookingApi(private val http: HttpClient) {
 
     suspend fun rooms(): List<Room> = decode(call("/rooms"))
 
+    suspend fun createRoom(input: NewRoom): Room = decode(call("/rooms", HttpMethod.Post, true, json.encodeToString(input)))
+
+    suspend fun photos(roomId: Long): List<RoomPhoto> = decode(call("/rooms/$roomId/photos"))
+
+    suspend fun photoBytes(roomId: Long, id: Long): ByteArray = call("/rooms/$roomId/photos/$id").body()
+
+    suspend fun uploadPhoto(roomId: Long, bytes: ByteArray): RoomPhoto = decode(call(
+        "/rooms/$roomId/photos", HttpMethod.Post, true,
+        MultiPartFormDataContent(formData {
+            append("file", bytes, Headers.build {
+                append(HttpHeaders.ContentType, "image/jpeg")
+                append(HttpHeaders.ContentDisposition, "filename=room.jpg")
+            })
+        }),
+    ))
+
+    suspend fun deletePhoto(roomId: Long, id: Long) { call("/rooms/$roomId/photos/$id", HttpMethod.Delete, true) }
+
     suspend fun schedule(roomId: Long, date: LocalDate): List<Booking> =
         decode(call("/rooms/$roomId/bookings", query = "date" to date.toString()))
 
@@ -150,7 +179,7 @@ internal class BookingApi(private val http: HttpClient) {
         path: String,
         method: HttpMethod = HttpMethod.Get,
         authenticated: Boolean = false,
-        body: String? = null,
+        body: Any? = null,
         query: Pair<String, String>? = null,
     ): HttpResponse = send(baseUrl, token.takeIf { authenticated }, path, method, body, query)
 
@@ -159,7 +188,7 @@ internal class BookingApi(private val http: HttpClient) {
         token: String?,
         path: String,
         verb: HttpMethod = HttpMethod.Get,
-        body: String? = null,
+        body: Any? = null,
         query: Pair<String, String>? = null,
     ): HttpResponse {
         val signIn = path == "/auth/login"
@@ -171,7 +200,7 @@ internal class BookingApi(private val http: HttpClient) {
                 token?.let { bearerAuth(it) }
                 query?.let { (name, value) -> parameter(name, value) }
                 if (body != null) {
-                    contentType(ContentType.Application.Json)
+                    if (body is String) contentType(ContentType.Application.Json)
                     setBody(body)
                 }
             }

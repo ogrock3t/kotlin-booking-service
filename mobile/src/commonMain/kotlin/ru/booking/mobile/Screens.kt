@@ -111,6 +111,7 @@ internal fun ScheduleScreen(model: BookingViewModel) {
     val actor = model.actor ?: return
     var pickerOpen by rememberSaveable { mutableStateOf(false) }
     PageTitle(room.name, "Мест: ${room.capacity} · ${room.description}")
+    PhotoGallery(model, room)
     Row(
         Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -77,6 +77,13 @@ internal fun RoomsScreen(model: BookingViewModel) {
     val now = currentMinute()
     val minute = now.minuteOn(now.date)
     PageTitle("Помещения", if (actor.isAdmin) "Администратор · ${now.date.label()} · МСК" else "Сегодня, ${now.date.label()} · МСК")
+    if (actor.isAdmin) {
+        FilledTonalButton(model::openNewRoom, Modifier.fillMaxWidth(), enabled = !model.busy) {
+            Icon(Icons.Default.Add, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Добавить аудиторию")
+        }
+    }
     Feedback(model)
     ContentState(model.rooms, "Получаем помещения…", model::refresh) { rooms ->
         if (rooms.isEmpty()) {

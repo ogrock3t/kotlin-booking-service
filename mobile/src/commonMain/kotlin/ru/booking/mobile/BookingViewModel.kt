@@ -11,7 +11,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.LocalDate
 
-internal enum class Screen { Connection, Rooms, Schedule, Reservation, Requests }
+internal enum class Screen { Connection, Rooms, Schedule, Reservation, Requests, NewRoom }
 
 internal sealed interface Load<out T> {
     data object Loading : Load<Nothing>
@@ -73,7 +73,7 @@ internal class BookingViewModel(
     var confirmation by mutableStateOf<Confirmation?>(null)
         private set
 
-    val canGoBack get() = screen == Screen.Schedule || screen == Screen.Reservation
+    val canGoBack get() = screen == Screen.Schedule || screen == Screen.Reservation || screen == Screen.NewRoom
 
     fun saveAddress(value: String): String? {
         val base = value.trim().trimEnd('/')
@@ -134,6 +134,42 @@ internal class BookingViewModel(
         screen = Screen.Connection
     }
 
+    fun checkRoomCreation() {
+        if (busy) return
+        screen = Screen.Rooms
+        refresh()
+    }
+
+    fun openNewRoom() {
+        if (busy || actor?.isAdmin != true) return
+        clearFeedback()
+        screen = Screen.NewRoom
+    }
+
+    fun createRoom(input: NewRoom) {
+        if (busy || actor?.isAdmin != true) return
+        perform {
+            val created = api.createRoom(input)
+            fetchRooms()
+            room = created
+            date = serverNow().date
+            screen = Screen.Schedule
+            fetchSchedule(created, date)
+            success = "Аудитория добавлена. Можно загрузить фотографии."
+        }
+    }
+
+    suspend fun roomPhotos(id: Long) = api.photos(id)
+    suspend fun roomPhoto(id: Long, photo: Long) = api.photoBytes(id, photo)
+    suspend fun uploadRoomPhoto(id: Long, bytes: ByteArray) {
+        if (actor?.isAdmin != true || busy) throw ApiFailure("Действие сейчас недоступно.")
+        api.uploadPhoto(id, bytes)
+    }
+    suspend fun deleteRoomPhoto(id: Long, photo: Long) {
+        if (actor?.isAdmin != true || busy) throw ApiFailure("Действие сейчас недоступно.")
+        api.deletePhoto(id, photo)
+    }
+
     fun openRooms() {
         if (busy || actor == null || screen == Screen.Rooms) return
         clearFeedback()
@@ -177,6 +213,7 @@ internal class BookingViewModel(
                 clearFeedback()
                 screen = Screen.Schedule
             }
+            Screen.NewRoom -> openRooms()
             Screen.Schedule -> openRooms()
             else -> Unit
         }
