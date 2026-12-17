@@ -80,6 +80,65 @@ class BookingApiIntegrationTest
         }
 
         @Test
+        fun `admin creates room and manages photos while participant can only view`() {
+            val participant = createParticipant()
+            val roomBody = """{"name":"Photo room","capacity":17,"description":"Проектор и доска"}"""
+            assertEquals(HttpStatus.UNAUTHORIZED, request(HttpMethod.POST, "/api/rooms", roomBody, null).statusCode)
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.POST, "/api/rooms", roomBody, participant.key).statusCode)
+            val created = request(HttpMethod.POST, "/api/rooms", roomBody)
+            assertEquals(HttpStatus.CREATED, created.statusCode)
+            val room = body(created)["id"].asLong()
+            assertEquals(HttpStatus.UNAUTHORIZED, request(HttpMethod.PUT, "/api/rooms/$room", roomBody, null).statusCode)
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, "/api/rooms/$room", roomBody, participant.key).statusCode)
+            assertEquals(HttpStatus.UNAUTHORIZED, request(HttpMethod.DELETE, "/api/rooms/$room", apiKey = null).statusCode)
+            assertEquals(HttpStatus.FORBIDDEN, delete("/api/rooms/$room", participant.key).statusCode)
+            val editedBody = """{"name":"Updated room","capacity":24,"description":"Экран"}"""
+            assertEquals(HttpStatus.OK, request(HttpMethod.PUT, "/api/rooms/$room", editedBody).statusCode)
+            assertEquals("Updated room", body(get("/api/rooms/$room"))["name"].asText())
+            assertEquals(24, body(get("/api/rooms/$room"))["capacity"].asInt())
+            val output = java.io.ByteArrayOutputStream()
+            javax.imageio.ImageIO.write(java.awt.image.BufferedImage(16, 12, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", output)
+            val bytes = output.toByteArray()
+
+            fun upload(
+                data: ByteArray,
+                key: String? = ADMIN_KEY,
+            ): ResponseEntity<String> {
+                val resource =
+                    object : org.springframework.core.io.ByteArrayResource(data) {
+                        override fun getFilename() = "room.png"
+                    }
+                val parts = org.springframework.util.LinkedMultiValueMap<String, Any>()
+                parts.add("file", resource)
+                val headers =
+                    HttpHeaders().apply {
+                        contentType = MediaType.MULTIPART_FORM_DATA
+                        key?.let { setBearerAuth(it) }
+                    }
+                return http.postForEntity("/api/rooms/$room/photos", HttpEntity(parts, headers), String::class.java)
+            }
+            assertEquals(HttpStatus.UNAUTHORIZED, upload(bytes, null).statusCode)
+            assertEquals(HttpStatus.FORBIDDEN, upload(bytes, participant.key).statusCode)
+            assertEquals(HttpStatus.PAYLOAD_TOO_LARGE, upload(ByteArray(2 * 1024 * 1024 + 1)).statusCode)
+            assertEquals(HttpStatus.BAD_REQUEST, upload("not an image".toByteArray()).statusCode)
+            val uploaded = upload(bytes)
+            assertEquals(HttpStatus.CREATED, uploaded.statusCode, uploaded.body)
+            val url = body(uploaded)["url"].asText()
+            assertEquals(1, body(get("/api/rooms/$room/photos")).size())
+            val downloaded = http.getForEntity(url, ByteArray::class.java)
+            assertEquals(HttpStatus.OK, downloaded.statusCode)
+            org.junit.jupiter.api.Assertions.assertArrayEquals(bytes, downloaded.body)
+            assertEquals(MediaType.IMAGE_PNG, downloaded.headers.contentType)
+            assertEquals(HttpStatus.FORBIDDEN, delete(url, participant.key).statusCode)
+            repeat(4) { assertEquals(HttpStatus.CREATED, upload(bytes).statusCode) }
+            assertEquals(HttpStatus.BAD_REQUEST, upload(bytes).statusCode)
+            assertEquals(HttpStatus.NO_CONTENT, delete(url).statusCode)
+            assertEquals(HttpStatus.NOT_FOUND, get(url).statusCode)
+            assertEquals(HttpStatus.NO_CONTENT, delete("/api/rooms/$room").statusCode)
+            assertEquals(HttpStatus.NOT_FOUND, get("/api/rooms/$room/photos").statusCode)
+        }
+
+        @Test
         fun `Swagger UI documents the public REST operations`() {
             val swagger = get("/swagger-ui/index.html")
             assertEquals(HttpStatus.OK, swagger.statusCode)
@@ -93,16 +152,22 @@ class BookingApiIntegrationTest
                 mapOf(
                     "/api/rooms" to setOf("get", "post"),
                     "/api/rooms/{id}" to setOf("get", "put", "delete"),
+                    "/api/rooms/{roomId}/photos" to setOf("get", "post"),
+                    "/api/rooms/{roomId}/photos/{id}" to setOf("get", "delete"),
                     "/api/rooms/{id}/bookings" to setOf("get"),
                     "/api/bookings" to setOf("post"),
                     "/api/bookings/{id}" to setOf("get", "delete"),
                     "/api/bookings/history" to setOf("get"),
                     "/api/users" to setOf("get", "post"),
                     "/api/users/{id}" to setOf("get", "put", "delete"),
+                    "/api/users/me" to setOf("get"),
+                    "/api/users/{id}/password" to setOf("put"),
+                    "/api/auth/login" to setOf("post"),
                     "/api/users/{id}/api-key/rotate" to setOf("post"),
                     "/api/booking-requests" to setOf("get", "post"),
                     "/api/booking-requests/{id}" to setOf("get"),
                     "/api/booking-requests/{id}/approve" to setOf("post"),
+                    "/api/booking-requests/{id}/cancel" to setOf("put"),
                 )
             assertEquals(operations.keys, paths.fieldNames().asSequence().toSet())
             operations.forEach { (path, methods) ->
@@ -349,6 +414,12 @@ class BookingApiIntegrationTest
             val participant = createParticipant()
             val other = createParticipant()
             val slot = input(createRoom())
+            assertEquals(HttpStatus.UNAUTHORIZED, get("/api/users/me").statusCode)
+            val current = body(get("/api/users/me", participant.key))
+            assertEquals(participant.id, current["id"].asLong())
+            assertEquals("Участник", current["name"].asText())
+            assertEquals("PARTICIPANT", current["role"].asText())
+            assertEquals("ADMIN", body(get("/api/users/me", ADMIN_KEY))["role"].asText())
             assertEquals(HttpStatus.UNAUTHORIZED, postRequest(slot, null).statusCode)
             assertEquals(HttpStatus.UNAUTHORIZED, postRequest(slot, "invalid-api-key-0000000000000000000").statusCode)
             assertEquals(
@@ -385,8 +456,53 @@ class BookingApiIntegrationTest
 
             assertEquals(HttpStatus.FORBIDDEN, delete("/api/bookings/$bookingId", other.key).statusCode)
             assertEquals(HttpStatus.NO_CONTENT, delete("/api/bookings/$bookingId", participant.key).statusCode)
-            assertEquals(bookingId, body(approve(requestId))["bookingId"].asLong())
+            assertEquals(HttpStatus.CONFLICT, approve(requestId).statusCode)
+            assertEquals("CANCELLED", body(get(path, participant.key))["status"].asText())
             awaitHistory(bookingId, "CANCELLED")
+        }
+
+        @Test
+        fun `admin cancellation keeps an optional reason and releases an approved slot`() {
+            val participant = createParticipant()
+            val slot = input(createRoom())
+            val pendingId = body(postRequest(slot, participant.key))["id"].asLong()
+            val pending = "/api/booking-requests/$pendingId/cancel"
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, pending, apiKey = createParticipant().key).statusCode)
+            assertEquals("CANCELLED", body(request(HttpMethod.PUT, pending))["status"].asText())
+
+            val approvedId = body(postRequest(slot, participant.key))["id"].asLong()
+            val bookingId = body(approve(approvedId))["bookingId"].asLong()
+            val conflict = postRequest(slot, participant.key)
+            assertEquals(HttpStatus.CONFLICT, conflict.statusCode)
+            assertEquals(1, body(conflict)["conflicts"].size())
+
+            val cancelPath = "/api/booking-requests/$approvedId/cancel"
+            val cancelled = body(request(HttpMethod.PUT, cancelPath, """{"reason":"Перенос встречи"}"""))
+            assertEquals("CANCELLED", cancelled["status"].asText())
+            assertEquals("Перенос встречи", cancelled["cancellationReason"].asText())
+            assertEquals(cancelled, body(request(HttpMethod.PUT, cancelPath)))
+            assertEquals(HttpStatus.NOT_FOUND, get("/api/bookings/$bookingId").statusCode)
+            assertEquals(HttpStatus.CREATED, createBooking(slot).statusCode)
+        }
+
+        @Test
+        fun `participant can cancel own pending and approved requests but cannot cancel another user request`() {
+            val participant = createParticipant()
+            val other = createParticipant()
+            val slot = input(createRoom())
+            val pendingId = body(postRequest(slot, participant.key))["id"].asLong()
+            val pending = "/api/booking-requests/$pendingId/cancel"
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, pending, apiKey = other.key).statusCode)
+            assertEquals("CANCELLED", body(request(HttpMethod.PUT, pending, apiKey = participant.key))["status"].asText())
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, pending, apiKey = other.key).statusCode)
+            assertEquals(HttpStatus.OK, request(HttpMethod.PUT, pending, apiKey = participant.key).statusCode)
+            val approvedId = body(postRequest(slot, participant.key))["id"].asLong()
+            val bookingId = body(approve(approvedId))["bookingId"].asLong()
+            val path = "/api/booking-requests/$approvedId/cancel"
+            assertEquals(HttpStatus.FORBIDDEN, request(HttpMethod.PUT, path, apiKey = other.key).statusCode)
+            assertEquals("CANCELLED", body(request(HttpMethod.PUT, path, apiKey = participant.key))["status"].asText())
+            assertEquals(HttpStatus.NOT_FOUND, get("/api/bookings/$bookingId").statusCode)
+            assertEquals(HttpStatus.CREATED, createBooking(slot).statusCode)
         }
 
         @Test

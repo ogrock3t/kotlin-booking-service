@@ -49,6 +49,34 @@ class UserRepository(private val jdbc: JdbcClient) {
         jdbc.sql("SELECT * FROM users WHERE email = :email FOR UPDATE").param("email", email)
             .query(profileMapper).optional().orElse(null)
 
+    fun passwordDigest(email: String): ByteArray? =
+        jdbc.sql("SELECT password_digest FROM users WHERE email = :email AND active AND password_digest IS NOT NULL")
+            .param("email", email).query { row, _ -> row.getBytes("password_digest") }.optional().orElse(null)
+
+    fun setPassword(id: Long, digest: ByteArray) {
+        jdbc.sql("UPDATE users SET password_digest = :digest WHERE id = :id")
+            .param("id", id).param("digest", digest).update()
+    }
+
+    fun createSession(userId: Long, tokenHash: ByteArray) {
+        jdbc.sql(
+            "INSERT INTO user_sessions (user_id, token_hash, expires_at) VALUES (:id, :hash, now() + interval '8 hours')",
+        ).param("id", userId).param("hash", tokenHash).update()
+        jdbc.sql("DELETE FROM user_sessions WHERE expires_at <= now()").update()
+    }
+
+    fun findBySession(tokenHash: ByteArray): User? =
+        jdbc.sql(
+            """
+            SELECT u.* FROM users u JOIN user_sessions s ON u.id = s.user_id
+            WHERE s.token_hash = :hash AND s.expires_at > now() AND u.active
+            """.trimIndent(),
+        ).param("hash", tokenHash).query(profileMapper).optional().orElse(null)
+
+    fun clearSessions(id: Long) {
+        jdbc.sql("DELETE FROM user_sessions WHERE user_id = :id").param("id", id).update()
+    }
+
     fun migrateActiveKey(
         legacyHash: ByteArray,
         newHash: ByteArray,

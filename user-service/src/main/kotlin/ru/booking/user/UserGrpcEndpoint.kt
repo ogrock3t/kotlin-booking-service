@@ -23,6 +23,9 @@ import ru.booking.contract.users.v1.CreatedUser
 import ru.booking.contract.users.v1.ListUsersRequest
 import ru.booking.contract.users.v1.ListUsersResponse
 import ru.booking.contract.users.v1.ResolveActorRequest
+import ru.booking.contract.users.v1.SetPasswordRequest
+import ru.booking.contract.users.v1.SignInRequest
+import ru.booking.contract.users.v1.SignedIn
 import ru.booking.contract.users.v1.UpdateUserRequest
 import ru.booking.contract.users.v1.UserCatalogGrpcKt.UserCatalogCoroutineImplBase
 import ru.booking.contract.users.v1.UserData
@@ -45,7 +48,19 @@ class UserGrpcEndpoint(private val users: UserService, settings: UserSettings) :
     override suspend fun resolveActor(request: ResolveActorRequest): Actor =
         execute("ResolveActor") {
             val user = users.findByKey(request.apiKey) ?: throw Status.UNAUTHENTICATED.asException()
-            Actor.newBuilder().setId(user.id).setName(user.name).setRole(user.role.toProto()).build()
+            user.toActor()
+        }
+
+    override suspend fun signIn(request: SignInRequest): SignedIn =
+        execute("SignIn") {
+            val session = users.signIn(request.login, request.password) ?: throw Status.UNAUTHENTICATED.asException()
+            SignedIn.newBuilder().setActor(session.user.toActor()).setToken(session.token).build()
+        }
+
+    override suspend fun setPassword(request: SetPasswordRequest): Empty =
+        execute("SetPassword") {
+            users.setPassword(request.id, request.password)
+            Empty.getDefaultInstance()
         }
 
     override suspend fun getUser(request: UserId): UserProfile = execute("GetUser") { users.find(request.id).toProto() }
@@ -148,5 +163,7 @@ private fun ProfileRole.toProto(): UserRole =
 
 private fun User.toProto(): UserProfile =
     UserProfile.newBuilder().setId(id).setName(name).setEmail(email).setRole(role.toProto()).setActive(active).setVersion(version).build()
+
+private fun User.toActor(): Actor = Actor.newBuilder().setId(id).setName(name).setRole(role.toProto()).build()
 
 private fun UserEnrollment.toProto(): CreatedUser = CreatedUser.newBuilder().setUser(user.toProto()).setApiKey(apiKey).build()

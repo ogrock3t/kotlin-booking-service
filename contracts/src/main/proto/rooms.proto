@@ -8,6 +8,10 @@ option java_package = "ru.booking.contract.rooms.v1";
 import "google/protobuf/empty.proto";
 
 service RoomCatalog {
+  rpc ListPhotos(RoomId) returns (RoomPhotos);
+  rpc UploadPhoto(RoomPhotoUpload) returns (RoomPhoto);
+  rpc GetPhoto(RoomPhotoId) returns (RoomPhoto);
+  rpc DeletePhoto(RoomPhotoId) returns (google.protobuf.Empty);
   rpc ListRooms(google.protobuf.Empty) returns (ListRoomsResponse);
   rpc GetRoom(RoomId) returns (RoomDetails);
   rpc CreateRoom(RoomData) returns (RoomDetails);
@@ -39,3 +43,8 @@ message UpdateRoomRequest {
   int64 id = 1;
   RoomData data = 2;
 }
+
+message RoomPhotoId { int64 room_id = 1; int64 id = 2; }
+message RoomPhotoUpload { int64 room_id = 1; bytes content = 2; }
+message RoomPhoto { int64 id = 1; string content_type = 2; bytes content = 3; }
+message RoomPhotos { repeated RoomPhoto photos = 1; }

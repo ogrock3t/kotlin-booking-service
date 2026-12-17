@@ -1,5 +1,6 @@
 package ru.booking.room
 
+import com.google.protobuf.ByteString
 import com.google.protobuf.Empty
 import io.grpc.Status
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,10 @@ import ru.booking.contract.rooms.v1.RoomCatalogGrpcKt
 import ru.booking.contract.rooms.v1.RoomData
 import ru.booking.contract.rooms.v1.RoomDetails
 import ru.booking.contract.rooms.v1.RoomId
+import ru.booking.contract.rooms.v1.RoomPhoto
+import ru.booking.contract.rooms.v1.RoomPhotoId
+import ru.booking.contract.rooms.v1.RoomPhotoUpload
+import ru.booking.contract.rooms.v1.RoomPhotos
 import ru.booking.contract.rooms.v1.UpdateRoomRequest
 import ru.booking.shared.NotFoundException
 import ru.booking.shared.ValidationException
@@ -21,8 +26,34 @@ import kotlin.coroutines.cancellation.CancellationException
 @Component
 class RoomGrpcEndpoint(
     private val rooms: RoomService,
+    private val photos: RoomPhotoService,
 ) : RoomCatalogGrpcKt.RoomCatalogCoroutineImplBase() {
     private val log = LoggerFactory.getLogger(javaClass)
+
+    override suspend fun listPhotos(request: RoomId): RoomPhotos =
+        execute {
+            RoomPhotos.newBuilder().addAllPhotos(photos.list(request.id).map { it.toProto() }).build()
+        }
+
+    override suspend fun uploadPhoto(request: RoomPhotoUpload): RoomPhoto =
+        execute {
+            photos.upload(request.roomId, request.content.toByteArray()).toProto()
+        }
+
+    override suspend fun getPhoto(request: RoomPhotoId): RoomPhoto =
+        execute {
+            photos.get(request.roomId, request.id).toProto()
+        }
+
+    override suspend fun deletePhoto(request: RoomPhotoId): Empty =
+        execute {
+            photos.delete(request.roomId, request.id)
+            Empty.getDefaultInstance()
+        }
+
+    private fun StoredRoomPhoto.toProto() =
+        RoomPhoto.newBuilder().setId(id).setContentType(contentType)
+            .setContent(ByteString.copyFrom(content)).build()
 
     override suspend fun listRooms(request: Empty): ListRoomsResponse =
         execute {

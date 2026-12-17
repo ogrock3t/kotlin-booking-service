@@ -14,6 +14,7 @@ import ru.booking.booking.history.BookingEvent
 import ru.booking.booking.history.BookingOutbox
 import ru.booking.booking.history.BookingStatus
 import ru.booking.booking.room.BookingRoomRepository
+import ru.booking.booking.request.BookingRequestRepository
 import ru.booking.contract.users.v1.Actor
 import ru.booking.contract.users.v1.UserRole
 import ru.booking.shared.ConflictException
@@ -30,7 +31,7 @@ class BookingTransactionsTest {
     private val rooms = mock(BookingRoomRepository::class.java)
     private val outbox = mock(BookingOutbox::class.java)
     private val clock = Clock.fixed(Instant.parse("2030-01-01T00:00:00Z"), ZoneOffset.UTC)
-    private val transactions = BookingTransactions(bookings, rooms, outbox, clock)
+    private val transactions = BookingTransactions(bookings, rooms, outbox, clock, mock(BookingRequestRepository::class.java))
     private val input =
         BookingInput(
             1,
@@ -59,7 +60,8 @@ class BookingTransactionsTest {
     fun `rejects overlapping bookings without writing an event`() {
         `when`(bookings.findOverlapping(1, input.startTime, input.endTime)).thenReturn(listOf(saved))
 
-        assertThrows(ConflictException::class.java) { transactions.create(input) }
+        val error = assertThrows(BookingOverlapException::class.java) { transactions.create(input) }
+        assertEquals(listOf(BookingConflict(saved.title, saved.startTime, saved.endTime)), error.conflicts)
         verify(bookings, never()).create(input)
         verifyNoInteractions(outbox)
     }
@@ -97,6 +99,7 @@ class BookingTransactionsTest {
 
     @Test
     fun `cancels an existing booking and records cancellation once`() {
+        `when`(bookings.findById(7)).thenReturn(saved)
         `when`(bookings.delete(7)).thenReturn(saved, null)
         val admin = Actor.newBuilder().setId(1).setRole(UserRole.ADMIN).build()
 

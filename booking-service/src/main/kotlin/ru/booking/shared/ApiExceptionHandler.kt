@@ -13,6 +13,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException
+import ru.booking.booking.BookingOverlapException
 import ru.booking.booking.room.RoomServiceException
 import ru.booking.booking.user.ForbiddenException
 import ru.booking.booking.user.UnauthenticatedException
@@ -22,11 +23,18 @@ import ru.booking.booking.user.UserServiceException
 class ApiExceptionHandler {
     private val log = LoggerFactory.getLogger(javaClass)
 
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException::class)
+    fun photoTooLarge() = response(HttpStatus.PAYLOAD_TOO_LARGE, "Фото должно быть не больше 2 МБ.")
+
     @ExceptionHandler(NotFoundException::class)
     fun notFound(error: NotFoundException) = response(HttpStatus.NOT_FOUND, error.message!!)
 
     @ExceptionHandler(ConflictException::class)
     fun conflict(error: ConflictException) = response(HttpStatus.CONFLICT, error.message!!)
+
+    @ExceptionHandler(BookingOverlapException::class)
+    fun overlap(error: BookingOverlapException) =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(mapOf("message" to error.message, "conflicts" to error.conflicts))
 
     @ExceptionHandler(ValidationException::class)
     fun invalid(error: ValidationException) = response(HttpStatus.BAD_REQUEST, error.message!!)
@@ -53,6 +61,7 @@ class ApiExceptionHandler {
         HttpMessageNotReadableException::class,
         MethodArgumentTypeMismatchException::class,
         MissingServletRequestParameterException::class,
+        org.springframework.web.multipart.support.MissingServletRequestPartException::class,
         ConstraintViolationException::class,
     )
     fun malformedRequest() = response(HttpStatus.BAD_REQUEST, "Invalid request parameters or body")

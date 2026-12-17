@@ -11,8 +11,7 @@ COPY booking-service/build.gradle.kts ./booking-service/
 COPY user-service/build.gradle.kts ./user-service/
 COPY contracts/src ./contracts/src
 COPY user-service/src ./user-service/src
-RUN --mount=type=cache,id=kotlin-booking-gradle,target=/root/.gradle,sharing=locked \
-    ./gradlew --no-daemon :user-service:bootJar
+RUN ./gradlew --no-daemon :user-service:bootJar
 RUN java -Djarmode=tools -jar user-service/build/libs/app.jar extract --layers --destination /app/extracted
 
 FROM eclipse-temurin:21-jre-jammy@sha256:f7031449f162393df65bb6337a5b91da32ea662eb4bb9c278d9007c6ea5c6142 AS runtime
@@ -23,6 +22,8 @@ COPY --from=build --chown=booking:booking /app/extracted/dependencies/ ./
 COPY --from=build --chown=booking:booking /app/extracted/spring-boot-loader/ ./
 COPY --from=build --chown=booking:booking /app/extracted/snapshot-dependencies/ ./
 COPY --from=build --chown=booking:booking /app/extracted/application/ ./
+COPY --chmod=755 docker/railway/entrypoint.sh /app/entrypoint.sh
+ENV BOOKING_SERVICE_KIND=users
 USER booking
 EXPOSE 9091
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
+ENTRYPOINT ["/app/entrypoint.sh", "java", "-XX:MaxRAMPercentage=75.0", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]

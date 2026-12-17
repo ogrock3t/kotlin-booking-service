@@ -11,8 +11,7 @@ COPY booking-service/build.gradle.kts ./booking-service/
 COPY user-service/build.gradle.kts ./user-service/
 COPY contracts/src ./contracts/src
 COPY room-service/src ./room-service/src
-RUN --mount=type=cache,id=kotlin-booking-gradle,target=/root/.gradle,sharing=locked \
-    ./gradlew --no-daemon :room-service:bootJar
+RUN ./gradlew --no-daemon :room-service:bootJar
 
 FROM eclipse-temurin:21-jre-alpine AS runtime
 

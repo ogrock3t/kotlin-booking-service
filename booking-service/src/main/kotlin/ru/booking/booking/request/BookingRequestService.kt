@@ -59,10 +59,20 @@ class BookingRequestService(
         actor.requireRole(UserRole.ADMIN)
         val request = load(id)
         if (request.status == BookingRequestStatus.APPROVED) return request
+        if (request.status == BookingRequestStatus.CANCELLED) throw ConflictException("Booking request is cancelled")
         val author = users.findById(request.userId)
         if (!author.active) throw ConflictException("Booking request author is inactive")
         rooms.findById(request.roomId)
         return withContext(Dispatchers.IO) { transactions.approve(id, author.name, actor.id) }
+    }
+
+    suspend fun cancel(actor: Actor, id: Long, reason: String?): BookingApprovalRequest {
+        if (id <= 0) throw ValidationException("Booking request ID must be positive")
+        val note = reason?.trim()?.takeIf(String::isNotEmpty)
+        if (note != null && (note.length > 500 || '\u0000' in note)) {
+            throw ValidationException("Invalid cancellation reason (maximum 500 characters)")
+        }
+        return withContext(Dispatchers.IO) { transactions.cancel(id, actor, note) }
     }
 
     private suspend fun load(id: Long): BookingApprovalRequest {
