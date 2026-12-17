@@ -29,25 +29,36 @@ final class NativeComponents: NSObject, IosNativeFactory {
         if style == "row" { return BookingValueButton(title: title, click: click) }
         let primary = style == "primary" || style == "selectedDay"
         let tinted = style == "secondary" || style == "activeFilter"
-        var config: UIButton.Configuration = primary ? .filled() : tinted ? .tinted() : .plain()
+        var config: UIButton.Configuration = primary ? .filled() : tinted ? .tinted() : style == "filter" ? .gray() : .plain()
         config.title = title
         config.cornerStyle = style.contains("Day") || style == "day" ? .medium : .capsule
         config.baseBackgroundColor = accent
+        let filter = style == "filter" || style == "activeFilter"
+        if filter {
+            config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+            config.background.backgroundColor = style == "activeFilter" ? accent.withAlphaComponent(0.12) : .clear
+            config.background.strokeColor = style == "activeFilter" ? accent.withAlphaComponent(0.45) : .separator
+            config.background.strokeWidth = 1
+        }
         config.baseForegroundColor = primary ? bookingBackground : style == "destructive" ? .systemRed : accent
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var attributes = incoming
-            attributes.font = UIFont.preferredFont(forTextStyle: primary ? .headline : .body)
+            attributes.font = filter ? UIFont.systemFont(ofSize: 15) : UIFont.preferredFont(forTextStyle: primary ? .headline : .body)
             return attributes
         }
         if style == "filter" || style == "activeFilter" {
             config.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(textStyle: .caption1))
             config.imagePlacement = .trailing
-            config.imagePadding = 6
+            config.imagePadding = 4
         }
         let button = UIButton(configuration: config, primaryAction: UIAction { _ in _ = click() })
         button.tintColor = style == "destructive" ? .systemRed : accent
         button.titleLabel?.numberOfLines = style == "filter" || style == "activeFilter" ? 1 : 0
         button.titleLabel?.adjustsFontForContentSizeCategory = true
+        if filter {
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.titleLabel?.minimumScaleFactor = 0.65
+        }
         button.configuration?.titleAlignment = .center
         return button
     }
@@ -494,23 +505,48 @@ private final class BookingProfile: UITableViewController {
 private final class BookingToggle: UIView {
     private let control = UISwitch()
     private let labelView = UILabel()
+    private let surface = UIControl()
     init(label: String, value: Bool, change: @escaping (Bool) -> Void) {
         super.init(frame: .zero)
         backgroundColor = bookingBackground
-        labelView.text = label; labelView.font = .preferredFont(forTextStyle: .body)
-        labelView.adjustsFontForContentSizeCategory = true; labelView.numberOfLines = 0
-        control.isOn = value; control.onTintColor = accent; control.accessibilityLabel = label
-        control.addAction(UIAction { [weak control] _ in if let control { change(control.isOn) } }, for: .valueChanged)
-        let stack = UIStackView(arrangedSubviews: [labelView, control])
-        stack.spacing = 12; stack.alignment = .center
-        stack.translatesAutoresizingMaskIntoConstraints = false; addSubview(stack)
+        surface.layer.cornerRadius = 22
+        surface.translatesAutoresizingMaskIntoConstraints = false; addSubview(surface)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor)
+            surface.leadingAnchor.constraint(equalTo: leadingAnchor), surface.trailingAnchor.constraint(equalTo: trailingAnchor),
+            surface.topAnchor.constraint(equalTo: topAnchor), surface.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
+        labelView.text = label; labelView.font = .systemFont(ofSize: 15, weight: .semibold)
+        labelView.adjustsFontSizeToFitWidth = true; labelView.minimumScaleFactor = 0.65
+        control.isOn = value; control.onTintColor = accent; control.accessibilityLabel = label
+        control.transform = CGAffineTransform(scaleX: 0.65, y: 0.65)
+        control.addAction(UIAction { [weak control] _ in if let control { change(control.isOn) } }, for: .valueChanged)
+        surface.addAction(UIAction { [weak control] _ in
+            guard let control else { return }; control.setOn(!control.isOn, animated: true); change(control.isOn)
+        }, for: .touchUpInside)
+        let switchBox = UIView()
+        switchBox.addSubview(control); control.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            switchBox.widthAnchor.constraint(equalToConstant: 34), switchBox.heightAnchor.constraint(equalToConstant: 24),
+            control.centerXAnchor.constraint(equalTo: switchBox.centerXAnchor), control.centerYAnchor.constraint(equalTo: switchBox.centerYAnchor)
+        ])
+        let stack = UIStackView(arrangedSubviews: [labelView, switchBox])
+        stack.spacing = 6; stack.alignment = .center
+        labelView.setContentHuggingPriority(.required, for: .horizontal)
+        stack.translatesAutoresizingMaskIntoConstraints = false; surface.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 10),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: surface.trailingAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: surface.topAnchor), stack.bottomAnchor.constraint(equalTo: surface.bottomAnchor)
+        ])
+        update(value: value, enabled: true)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func update(value: Bool, enabled: Bool) { control.setOn(value, animated: false); control.isEnabled = enabled; labelView.isEnabled = enabled }
+    func update(value: Bool, enabled: Bool) {
+        control.setOn(value, animated: false); control.isEnabled = enabled; surface.isEnabled = enabled
+        labelView.isEnabled = enabled
+        labelView.textColor = value ? accent : .label
+        surface.backgroundColor = value ? accent.withAlphaComponent(0.16) : .secondarySystemGroupedBackground
+    }
 }
 
 private struct NativeRequest: Decodable {

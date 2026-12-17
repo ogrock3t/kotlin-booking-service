@@ -149,6 +149,9 @@ private fun PageContainer(model: BookingViewModel, modifier: Modifier, content: 
     }
     val state = rememberPullToRefreshState()
     val apple = LocalAppleControls.current
+    LaunchedEffect(model.pullRefreshing) {
+        if (apple != null && !model.pullRefreshing) state.animateToHidden()
+    }
     PullToRefreshBox(
         isRefreshing = if (apple == null) model.refreshing else model.pullRefreshing,
         onRefresh = { if (!model.busy && !model.refreshing) model.refresh(fromPull = true) },
@@ -162,8 +165,7 @@ private fun PageContainer(model: BookingViewModel, modifier: Modifier, content: 
             }
         },
     ) {
-        val shift = if (apple != null && !model.refreshing) (state.distanceFraction.coerceIn(0f, 1f) * 44).dp else 0.dp
-        Box(Modifier.offset(y = shift)) { content() }
+        content()
     }
 }
 

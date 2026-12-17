@@ -256,38 +256,29 @@ internal fun RequestsScreen(model: BookingViewModel) {
                 )
             }
         }
-        page.content.groupBy { it.status }.entries.sortedBy { it.key.ordinal }.forEach { (status, items) ->
-            val heading = when (status) {
-                RequestStatus.PENDING -> "На рассмотрении"
-                RequestStatus.APPROVED -> "Одобрено"
-                RequestStatus.CANCELLED -> "Отменено"
-            }
-            val tint = when (status) {
-                RequestStatus.CANCELLED -> colors.error
-                RequestStatus.APPROVED -> colors.primary
-                RequestStatus.PENDING -> colors.onSurfaceVariant
-            }
-            Text("$heading · ${items.size}", style = MaterialTheme.typography.titleMedium,
-                color = tint, modifier = Modifier.semantics { heading() })
-            items.forEach { request ->
-                val apple = LocalAppleControls.current
-                if (apple != null) apple.RequestCard(model.present(request), !model.busy) { model.openRequest(request) }
-                else Panel {
-                    Text(request.title, style = MaterialTheme.typography.titleLarge)
-                    MutedText(model.roomName(request.roomId))
-                    request.cancellationReason?.let { Text("Причина: $it", color = colors.error) }
-                    val day = request.startTime.date.label()
-                    val interval = intervalLabel(request.startTime, request.endTime)
-                    val overnight = request.startTime.date != request.endTime.date
-                    Text(if (overnight) interval else "$day · $interval", style = MaterialTheme.typography.bodyMedium)
-                    if (admin && request.status == RequestStatus.PENDING) {
-                        ActionButton("Одобрить заявку", { model.askToApprove(request) },
-                            enabled = !model.busy && model.error?.outcomeUnknown != true, style = ActionStyle.Secondary)
-                    }
-                    if (admin && request.status != RequestStatus.CANCELLED) {
-                        ActionButton("Отменить заявку", { model.askToCancelRequest(request) },
-                            enabled = !model.busy && model.error?.outcomeUnknown != true, style = ActionStyle.Destructive)
-                    }
+        page.content.forEach { request ->
+            val apple = LocalAppleControls.current
+            if (apple != null) apple.RequestCard(model.present(request), !model.busy) { model.openRequest(request) }
+            else Panel {
+                Text(request.title, style = MaterialTheme.typography.titleLarge)
+                MutedText(model.roomName(request.roomId))
+                Text(request.status.label(), color = when (request.status) {
+                    RequestStatus.APPROVED -> colors.primary
+                    RequestStatus.CANCELLED -> colors.error
+                    RequestStatus.PENDING -> colors.onSurfaceVariant
+                })
+                request.cancellationReason?.let { Text("Причина: $it", color = colors.error) }
+                val day = request.startTime.date.label()
+                val interval = intervalLabel(request.startTime, request.endTime)
+                val overnight = request.startTime.date != request.endTime.date
+                Text(if (overnight) interval else "$day · $interval", style = MaterialTheme.typography.bodyMedium)
+                if (admin && request.status == RequestStatus.PENDING) {
+                    ActionButton("Одобрить заявку", { model.askToApprove(request) },
+                        enabled = !model.busy && model.error?.outcomeUnknown != true, style = ActionStyle.Secondary)
+                }
+                if (admin && request.status != RequestStatus.CANCELLED) {
+                    ActionButton("Отменить заявку", { model.askToCancelRequest(request) },
+                        enabled = !model.busy && model.error?.outcomeUnknown != true, style = ActionStyle.Destructive)
                 }
             }
         }
